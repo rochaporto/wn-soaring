@@ -1,0 +1,129 @@
+/*
+ * Light Sunlit (default) and Dark theme design tokens.
+ * All foreground/background token pairs satisfy WCAG AA (>= 4.5:1 contrast).
+ * System font stack only — zero external CDN or font-provider links.
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces & text */
+  --bg: #f4f6f9;
+  --surface: #eaeef4;
+  --card: #ffffff;
+  --fg: #0f172a;
+  --muted: #475569;
+  --border: #cbd5e1;
+  --hover: #e2e8f0;
+
+  /* Brand & interactive accent */
+  --accent: #1d4ed8;
+  --accent-soft: rgba(29, 78, 216, 0.12);
+  --accent-border: rgba(29, 78, 216, 0.24);
+  --accent-fg: #ffffff;
+
+  /* Semantic status (WCAG AA >= 4.5:1 on paired -bg and --card) */
+  --success: #15803d;
+  --success-bg: #dcfce7;
+  --warn: #b45309;
+  --warn-bg: #fef3c7;
+  --danger: #b91c1c;
+  --danger-bg: #fee2e2;
+
+  /* Map & harness surfaces */
+  --map-bg: #dde6ee;
+  --harness-bg: #0f172a;
+  --harness-fg: #f8fafc;
+  --harness-muted: #94a3b8;
+
+  /* Elevation & focus */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #1d4ed8;
+
+  /* Typography (system fonts only) */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
+    Ubuntu, Cantarell, 'Helvetica Neue', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    'Liberation Mono', 'Courier New', monospace;
+
+  /* Radii & spacing */
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-pill: 9999px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces & text */
+  --bg: #0b1120;
+  --surface: #162033;
+  --card: #111827;
+  --fg: #f1f5f9;
+  --muted: #94a3b8;
+  --border: #293548;
+  --hover: #1e293b;
+
+  /* Brand & interactive accent */
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+  --accent-border: rgba(96, 165, 250, 0.3);
+  --accent-fg: #0b1120;
+
+  /* Semantic status (WCAG AA >= 4.5:1 on dark surfaces) */
+  --success: #4ade80;
+  --success-bg: rgba(21, 128, 61, 0.22);
+  --warn: #fbbf24;
+  --warn-bg: rgba(180, 83, 9, 0.24);
+  --danger: #f87171;
+  --danger-bg: rgba(185, 28, 28, 0.24);
+
+  /* Map & harness surfaces */
+  --map-bg: #132032;
+  --harness-bg: #020617;
+  --harness-fg: #f8fafc;
+  --harness-muted: #94a3b8;
+
+  /* Elevation & focus */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --focus-ring: 0 0 0 2px #0b1120, 0 0 0 4px #60a5fa;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+select,
+input {
+  font-family: inherit;
+  font-size: 12px;
+  color: inherit;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
