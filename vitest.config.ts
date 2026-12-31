@@ -6,7 +6,7 @@ export default defineConfig({
   envPrefix: ['VITE_', 'ENABLE_'],
   test: {
     environment: 'jsdom',
-    include: ['src/**/*.{test,spec}.{ts,tsx}'],
-    exclude: ['tests/e2e/**', 'node_modules/**'],
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'tests/*.test.ts'],
+    exclude: ['tests/e2e/**', '**/*.spec.ts', 'node_modules/**'],
   },
 });
