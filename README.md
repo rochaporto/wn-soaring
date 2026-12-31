@@ -2,81 +2,80 @@
 
 Interactive Alpine soaring forecast web application built with React, TypeScript, and Vite.
 
-Ships with a deterministic offline sample-data client (`SampleForecastDataClient`) emulating multi-day Alpine soaring forecasts (`ICON-CH1` 1 km / 11-member `Today` and `ICON-CH2` 2.1 km / 21-member `+1..+4`) across four core thermal layers, ensemble percentiles (`p10` / `p50` / `p90` / `spread`), four glider polars (`Club`, `15m`, `18m`, `Open`), and a dockable **Side / Bottom** point analysis workbench (**TopTherm Meteogram**, **1000–300 hPa Skew-T Log-P**, **Split** view, local pins, and CSV/JSON export).
+> [!CAUTION]
+> **Offline sample data (WF-2 prototype) — v1 thermal-only soaring forecast prototype, not for official flight briefings.** Default builds run 100% offline against bundled synthetic Alpine fixtures (`PFD`, `W*`, `Hcrit`, `XC`) with zero external network requests. Always consult official meteorological, wind, cloud, precipitation, and airspace briefings before flight.
 
-> **Offline Prototype Notice:** Default builds run completely offline against bundled synthetic Alpine sample data with zero external network requests. Displays `"Sample forecast data (offline prototype) · v1 thermal layers only — not for official flight briefings"`.
+![wn-soaring PFD thermal forecast map and Side Meteogram workbench for LSZS](docs/screenshots/01-hero-pfd.png)
+*Primary workspace (`1440×900` Light): Potential Flight Distance (`PFD`) contours over bundled offline Alpine shaded relief (`ICON-CH1` Today, `18m` polar, `p50`), 7 canonical airfields, and dockable Side TopTherm Meteogram for `LSZS` (Samedan).*
 
 ## Quick Start
 
-Requirements: Node.js 20+ and npm.
+**Prerequisites:** `Node.js >= 22.12.0` (verify with `node -v`; `vitest@5.1.2` requires Node `>= 22.12.0`) and `git`.
 
 ```bash
+git clone https://github.com/rochaporto/wn-soaring.git && cd wn-soaring
 npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` in a browser.
+Open `http://localhost:5173` in your browser. No API keys, cloud credentials, or backend services are required in default offline `sample` mode.
 
-## Offline Build & Verification
+## Guides & References
 
-Every verification command runs 100% offline with zero external fetches:
+- **[Installation Guide](docs/installation.md)** — `Node.js >= 22.12.0` setup, complete `package.json` script reference, build-time environment flags, shareable URL deep-link parameters, `DevScenarioHarness` QA states, and offline Playwright instructions.
+- **[Deployment Guide](docs/deployment.md)** — Static production builds (`VITE_BASE_PATH`), GitHub Pages workflow, Nginx, static object storage, multi-stage Docker recipes, and live basemap / Google Maps key hygiene.
+- **[Typed Contracts (`src/contracts/`)](src/contracts/)** — Source-of-truth TypeScript interfaces for forecast data, environment parsing, basemap providers, inspector views, and runtime validation.
 
-```bash
-# 1. Typecheck
-npx tsc --noEmit
+## Visual Feature Tour
 
-# 2. Unit & contract test suite (Vitest)
-npm run test
+Every screenshot below is captured deterministically from the live offline build (`1440×900`) using shareable `urlCodec.ts` query parameters.
 
-# 3. Production static bundle
-npx vite build
+### 1. Potential Flight Distance (`PFD`) & Side Meteogram
 
-# 4. Offline browser E2E, visual, performance & responsive layout suite (Playwright)
-npx playwright test
-```
+Shown in the [hero screenshot above](docs/screenshots/01-hero-pfd.png) (`1440×900` Light, `LSZS` Samedan):
 
-### Offline Chromium Discovery for Playwright
+- **4-layer thermal rail:** Switch between daily `PFD` (Potential Flight Distance), hourly `W*` (thermal climb rate), hourly `Hcrit` (usable soaring ceiling), and `XC` (cross-country index).
+- **Multi-day Alpine cadence & ensemble stats:** `ICON-CH1` (1 km / 11-member `Today`) and `ICON-CH2` (2.1 km / 21-member `+1..+4`), with `p10` / `p50` / `p90` / `Spread` selectors and four glider polars (`Club`, `15m`, `18m`, `Open`).
+- **Side point workbench:** Click any of the 7 canonical Alpine airfields (`LSZS`, `LSPU`, `LSZX`, `LSPA`, `LSGN`, `LOWI`, `EDPA`) or any point on the map to inspect the **TopTherm Meteogram**, pin locations locally, or export CSV/JSON point data.
 
-`playwright.config.ts` serves the compiled `dist/` bundle via local `vite preview` (`http://127.0.0.1:4173`) and discovers a pre-installed Chromium binary without downloading browsers at runtime:
+### 2. Thermal Climb Rate (`W*`), Daylight Scrubber & Bottom Split Workbench
 
-1. `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (explicit binary override)
-2. `PLAYWRIGHT_BROWSERS_PATH` (defaults to `/var/cache/playwright` if present, then `~/.cache/ms-playwright`)
-3. System binaries on `PATH` (`chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable`)
+![W* thermal climb rate map with daylight scrubber and Bottom Split Meteogram and Skew-T workbench for LOWI](docs/screenshots/02-wstar-split.png)
 
-If no local Chromium executable is found, `playwright.config.ts` fails fast with an actionable error instead of silently skipping tests.
+- **Hourly thermal climb rate (`W*`) + daylight scrubber:** Step through `08:00–19:00` local time via the bottom timeline scrubber or `←` / `→` keyboard shortcuts.
+- **Bottom Split dock (`LOWI` Innsbruck):** Dock the Inspector along the bottom to view the **TopTherm Meteogram** and **1000–300 hPa Skew-T Log-P** sounding side by side.
 
-## Architecture & Backend Swap (`VITE_DATA_PROVIDER`)
+### 3. Thermal Height (`Hcrit`) & `Map layout` Customizer
 
-All forecast reads flow through the typed `ForecastDataClient` interface (`src/contracts/forecast.ts`), injected at the composition root (`src/App.tsx`) via `createForecastDataClient(readWf2Env(import.meta.env))`:
+![Hcrit soaring ceiling zoomed on LSZS with Map layout popover open](docs/screenshots/03-hcrit-layout.png)
 
-| Variable | Values | Default | Behavior |
-| :--- | :--- | :--- | :--- |
-| `VITE_DATA_PROVIDER` | `sample` \| `http` | `sample` | Selects `SampleForecastDataClient` (bundled deterministic offline fixtures) or `HttpForecastDataClient` (contract-parity stub reserved for live backend integration). |
+- **Zoomed `Hcrit` ceiling (`LSZS` Samedan, `ICON-CH2` `+1`, `15m` polar):** Inspect thermal ceiling contours (`MSL` / `AGL`) over zoomed Alpine valleys (`+` / `-` / `0` zoom controls).
+- **`Map layout` popover:** Adjust overlay opacity, toggle airfields/labels/domain boundary, or switch between the default zero-network `offline-relief` basemap and optional build-time live tiles (`ENABLE_LIVE_TILES`, `ENABLE_GMAPS_BASEMAP`).
 
-### Swapping to a Live Backend
+### 4. Ensemble `Spread` & Dark-Mode Parity
 
-1. Implement the `ForecastDataClient` methods (`getLatestManifest`, `getTerrainGrid`, `getLayerGrid`, `getPointAnalysis`, `getDomainPeaks`) in `src/data/client/httpClient.ts` against your forecast API matching the `schema_version: 1` contracts in `src/contracts/forecast.ts`.
-2. Build or run with `VITE_DATA_PROVIDER=http` — zero UI or state store changes are required.
-3. **Instant rollback kill-switch:** Set `VITE_DATA_PROVIDER=sample` to fall back immediately to the offline sample client if a live API degrades.
+![Ensemble spread map and Skew-T sounding in Dark mode for LSPU](docs/screenshots/04-spread-dark.png)
 
-## Optional Live Basemap Flags
+- **Ensemble uncertainty (`Spread`) & `Club` polar:** Evaluate forecast agreement across ensemble members alongside the dedicated **Skew-T Log-P** view at `LSPU` (Muenster).
+- **Dark-mode parity:** Toggle Light and Dark themes (persisted in `localStorage`) with calibrated map relief, contours, charts, and controls.
 
-By default, the map renders a bundled zero-network Alpine shaded-relief basemap (`offline-relief`) so default builds make zero external tile requests and load zero third-party `<script>` tags. Live tile providers are strictly opt-in:
+## Keyboard Shortcuts & Shareable URLs
 
-| Variable | Default | Behavior |
+- `←` / `→` — Step daylight hour (`08:00–19:00` local) when hourly scrubbing is active.
+- `+` / `-` / `0` — Zoom in, zoom out, or reset the Alpine map viewport.
+- `Esc` — Layered dismiss (`Map layout` → `+ More` → `Inspector`).
+- **Share view:** Full workspace state serializes into query parameters (`?layer=&day=&hour=&stat=&polar=&basemap=&view=&dock=&z=&pt=&scenario=`) via `src/state/urlCodec.ts` with zero server rewrite rules required.
+
+## Phased Roadmap
+
+| Phase | Status | Scope |
 | :--- | :--- | :--- |
-| `ENABLE_LIVE_TILES` | `false` | Enables the OpenStreetMap (`osm`) live tile backend (`Terrain` and `Roads` styles) in the **Map layout** customizer. |
-| `ENABLE_GMAPS_BASEMAP` | `false` | Combined with `ENABLE_LIVE_TILES=true`, unlocks the Google Maps (`gmaps`) Map Tiles API backend (`Terrain`, `Hybrid`, `Satellite`). Supply referrer-restricted credentials via configuration; never commit API keys to this repository. |
+| **Iter 1a** | **Shipped** | Offline WF-2 soaring forecast prototype (`SampleForecastDataClient`), 4 v1 thermal layers (`PFD`, `W*`, `Hcrit`, `XC`), ensemble stats (`p10`/`p50`/`p90`/`spread`), 4 glider polars, Side/Bottom Meteogram + Skew-T + Split workbench, shareable query-param URLs, offline shaded Alpine relief, and opt-in live basemap flags. |
+| **Iter 1b** | **Planned (not yet available)** | Live MeteoSwiss Open Government Data (OGD) `ICON-CH1-EPS` / `ICON-CH2-EPS` ingestion and backend API integration behind `VITE_DATA_PROVIDER=http` (`HttpForecastDataClient` is currently an unshipped stub throwing `UnsupportedProviderError`). |
+| **Iter 2** | **Planned (not yet available)** | Additional meteorological layers beyond v1 thermals (cloud cover, winds aloft, convergence, and wave indicators). |
+| **Iter 3** | **Planned (not yet available)** | Cross-country task/route planning, airspace overlays, and multi-region expansion beyond the Alpine domain. |
 
-## Keyboard Shortcuts & Demo Scenarios
-
-- `←` / `→`: Step daylight hour (`08:00–19:00` local) when hourly scrubbing is enabled (disabled on daily `PFD` when the Inspector is closed or showing `Meteogram` only; re-enabled on `Skew-T`, `Split`, or hourly layers).
-- `+` / `-` / `0`: Zoom map in, zoom out, or reset view to the Alpine domain.
-- `Esc`: Layered dismiss — closes **Map layout** first (keeping Inspector open), then **+ More** popover, then **Inspector**. Blocked while the RBAC preview gate is active.
-
-URL query parameters sync full shareable view state (`?layer=&day=&hour=&stat=&polar=&basemap=&view=&dock=&z=&pt=&scenario=`), including built-in preview scenarios (`populated`, `empty`, `loading`, `error`, `rbac`) accessible via the top offline scenario bar.
-
-## Attribution & Disclaimer
+## Attribution & Safety Disclaimer
 
 - Sample forecast schemas and parameter conventions are modeled after public **MeteoSwiss Open Government Data (OGD, CC-BY)** `ICON-CH1-EPS` / `ICON-CH2-EPS` specifications.
-- **Aviation safety disclaimer:** Bundled data is synthetic sample data for interface prototyping and covers v1 thermal soaring layers only (`PFD`, `W*`, `Hcrit`, `XC`). Always consult official meteorological, wind, cloud, precipitation, and airspace briefings before flight.
+- **Not for official flight briefings:** Bundled forecasts are synthetic offline sample data covering v1 thermal layers only. Always verify official meteorological and aviation briefings prior to flight.
