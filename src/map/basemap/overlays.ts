@@ -1,7 +1,7 @@
 import {
   ALPINE_BORDERS,
   ALPINE_CITIES,
-  ICON_CH_OUTLINE_BOUNDS,
+  RELIEF_DOMAIN_BOUNDS,
   type BorderPolyline,
   type CityLabel,
 } from '../../assets/alpine-relief';
@@ -226,8 +226,23 @@ export function drawBordersAndCityLabels(
   }
 }
 
+const DOMAIN_OUTLINE_LINE_WIDTH = 1.5;
+
+function intersectGeoBounds(a: GeoBounds, b: GeoBounds): GeoBounds | null {
+  const west = Math.max(a.west, b.west);
+  const east = Math.min(a.east, b.east);
+  const south = Math.max(a.south, b.south);
+  const north = Math.min(a.north, b.north);
+  if (west >= east || south >= north) {
+    return null;
+  }
+  return { west, east, south, north };
+}
+
 /**
- * Draws the optional dashed ICON-CH operational forecast domain outline.
+ * Draws the optional dashed forecast domain outline clipped to the covered EPSG:3857 z=7 domain
+ * (`RELIEF_DOMAIN_BOUNDS`) and inset by half the stroke width so domain boundaries remain visible
+ * inside the edge-clamped viewport rather than clipped off-canvas.
  */
 export function drawDomainOutline(
   ctx: CanvasRenderingContext2D,
@@ -235,16 +250,28 @@ export function drawDomainOutline(
   options: DomainOutlineOptions,
 ): void {
   const metrics = resolveMetrics(viewport);
-  const bounds = options.bounds ?? ICON_CH_OUTLINE_BOUNDS;
+  const requestedBounds = options.bounds ?? RELIEF_DOMAIN_BOUNDS;
+  const bounds = intersectGeoBounds(requestedBounds, RELIEF_DOMAIN_BOUNDS);
+  if (!bounds) {
+    return;
+  }
   const nw = latLngToViewportPx(bounds.north, bounds.west, metrics);
   const se = latLngToViewportPx(bounds.south, bounds.east, metrics);
+  const rawW = se.x - nw.x;
+  const rawH = se.y - nw.y;
+  if (rawW <= 0 || rawH <= 0) {
+    return;
+  }
+  const halfStroke = DOMAIN_OUTLINE_LINE_WIDTH * 0.5;
+  const insetX = Math.min(halfStroke, rawW * 0.5);
+  const insetY = Math.min(halfStroke, rawH * 0.5);
 
   ctx.save();
   try {
     ctx.strokeStyle = options.theme === 'dark' ? '#93c5fd' : '#1e3a8a';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = DOMAIN_OUTLINE_LINE_WIDTH;
     ctx.setLineDash([6, 4]);
-    ctx.strokeRect(nw.x, nw.y, se.x - nw.x, se.y - nw.y);
+    ctx.strokeRect(nw.x + insetX, nw.y + insetY, rawW - insetX * 2, rawH - insetY * 2);
     ctx.setLineDash([]);
   } finally {
     ctx.restore();

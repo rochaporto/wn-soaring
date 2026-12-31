@@ -605,14 +605,85 @@ describe('independent map feature overlays and light/dark relief adaptation', ()
     expect(outlineOnly.calls.filter((c) => c.op === 'stroke')).toHaveLength(0);
 
     const metrics = computeViewportMetrics(DEFAULT_VIEWPORT);
-    const nw = latLngToViewportPx(ICON_CH_OUTLINE_BOUNDS.north, ICON_CH_OUTLINE_BOUNDS.west, metrics);
-    const se = latLngToViewportPx(ICON_CH_OUTLINE_BOUNDS.south, ICON_CH_OUTLINE_BOUNDS.east, metrics);
-    expect(outlineRects[0].args[0]).toBeCloseTo(nw.x, 6);
-    expect(outlineRects[0].args[1]).toBeCloseTo(nw.y, 6);
-    expect(outlineRects[0].args[2]).toBeCloseTo(se.x - nw.x, 6);
-    expect(outlineRects[0].args[3]).toBeCloseTo(se.y - nw.y, 6);
+    const nw = latLngToViewportPx(RELIEF_DOMAIN_BOUNDS.north, RELIEF_DOMAIN_BOUNDS.west, metrics);
+    const se = latLngToViewportPx(RELIEF_DOMAIN_BOUNDS.south, RELIEF_DOMAIN_BOUNDS.east, metrics);
+    const halfStroke = 0.75;
+    expect(outlineRects[0].args[0]).toBeCloseTo(nw.x + halfStroke, 6);
+    expect(outlineRects[0].args[1]).toBeCloseTo(nw.y + halfStroke, 6);
+    expect(outlineRects[0].args[2]).toBeCloseTo(se.x - nw.x - halfStroke * 2, 6);
+    expect(outlineRects[0].args[3]).toBeCloseTo(se.y - nw.y - halfStroke * 2, 6);
     expect(outlineRects[0].args[4]).toBe('#93c5fd');
     expect(outlineOnly.lastState().saveCount).toBe(outlineOnly.lastState().restoreCount);
+  });
+
+  it('draws visible domain outline edges inside [0,width] x [0,height] across cover viewports and all 4 panned edges', () => {
+    const hasVisibleEdge = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      vpW: number,
+      vpH: number,
+    ): boolean => {
+      const right = x + w;
+      const bottom = y + h;
+      const overlapsY = bottom >= 0 && y <= vpH;
+      const overlapsX = right >= 0 && x <= vpW;
+      const leftVisible = x >= 0 && x <= vpW && overlapsY;
+      const rightVisible = right >= 0 && right <= vpW && overlapsY;
+      const topVisible = y >= 0 && y <= vpH && overlapsX;
+      const bottomVisible = bottom >= 0 && bottom <= vpH && overlapsX;
+      return leftVisible || rightVisible || topVisible || bottomVisible;
+    };
+
+    const viewports: readonly { readonly label: string; readonly vp: ViewportState }[] = [
+      { label: '1280x800 cover zoom', vp: { centerLat: DOMAIN_CENTER.lat, centerLng: DOMAIN_CENTER.lng, zoom: 7, width: 1280, height: 800 } },
+      { label: '1920x1080 cover zoom', vp: { centerLat: DOMAIN_CENTER.lat, centerLng: DOMAIN_CENTER.lng, zoom: 7, width: 1920, height: 1080 } },
+      { label: '480x800 portrait cover zoom', vp: { centerLat: DOMAIN_CENTER.lat, centerLng: DOMAIN_CENTER.lng, zoom: 6.5, width: 480, height: 800 } },
+      { label: 'zoomed panned west', vp: { centerLat: 47.0, centerLng: DOMAIN_BOUNDS.west, zoom: 8.0, width: 1280, height: 800 } },
+      { label: 'zoomed panned east', vp: { centerLat: 47.0, centerLng: DOMAIN_BOUNDS.east, zoom: 8.0, width: 1280, height: 800 } },
+      { label: 'zoomed panned north', vp: { centerLat: DOMAIN_BOUNDS.north, centerLng: 9.65, zoom: 8.0, width: 1280, height: 800 } },
+      { label: 'zoomed panned south', vp: { centerLat: DOMAIN_BOUNDS.south, centerLng: 9.65, zoom: 8.0, width: 1280, height: 800 } },
+    ];
+
+    for (const { label, vp } of viewports) {
+      const fake = createFakeCanvasContext();
+      drawMapFeatureOverlays(fake.ctx, vp, {
+        showBorders: false,
+        showDomainOutline: true,
+        theme: 'light',
+      });
+      const rects = fake.calls.filter((c) => c.op === 'strokeRect');
+      expect(rects, `${label}: expected 1 strokeRect`).toHaveLength(1);
+      const [x, y, w, h] = rects[0].args as [number, number, number, number];
+      expect(w, `${label}: positive width`).toBeGreaterThan(0);
+      expect(h, `${label}: positive height`).toBeGreaterThan(0);
+      expect(hasVisibleEdge(x, y, w, h, vp.width, vp.height), `${label}: at least one stroked edge inside [0,width]x[0,height]`).toBe(true);
+    }
+
+    // Explicit ICON_CH_OUTLINE_BOUNDS also clips cleanly against RELIEF_DOMAIN_BOUNDS so edges remain visible.
+    const coverVp: ViewportState = { centerLat: DOMAIN_CENTER.lat, centerLng: DOMAIN_CENTER.lng, zoom: 7, width: 1280, height: 800 };
+    const iconChCtx = createFakeCanvasContext();
+    drawMapFeatureOverlays(iconChCtx.ctx, coverVp, {
+      showBorders: false,
+      showDomainOutline: true,
+      theme: 'dark',
+      domainOutlineBounds: ICON_CH_OUTLINE_BOUNDS,
+    });
+    const iconChRects = iconChCtx.calls.filter((c) => c.op === 'strokeRect');
+    expect(iconChRects).toHaveLength(1);
+    const [ix, iy, iw, ih] = iconChRects[0].args as [number, number, number, number];
+    expect(hasVisibleEdge(ix, iy, iw, ih, coverVp.width, coverVp.height)).toBe(true);
+
+    // Completely disjoint out-of-domain bounds skip drawing cleanly without inverting strokeRect.
+    const disjointCtx = createFakeCanvasContext();
+    drawMapFeatureOverlays(disjointCtx.ctx, coverVp, {
+      showBorders: false,
+      showDomainOutline: true,
+      theme: 'light',
+      domainOutlineBounds: { west: -20, east: -10, south: -50, north: -40 },
+    });
+    expect(disjointCtx.calls.filter((c) => c.op === 'strokeRect')).toHaveLength(0);
   });
 
   it('draws both borders, domain outline, and airfields cleanly when enabled and maps BasemapLayoutConfig', () => {
