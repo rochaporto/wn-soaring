@@ -48,6 +48,7 @@ import {
 import {
   clampOverlayOpacity,
   createPreferencesStorage,
+  sanitizeBasemapPrefs,
   type NewLocalPinInput,
   type PersistedBasemapPrefs,
   type PreferencesStorage,
@@ -390,6 +391,7 @@ export function ForecastStoreProvider({
       })
       .catch((err: unknown) => {
         if (reqId !== manifestReqIdRef.current) return;
+        setManifest(null);
         setManifestError(toErrorMessage(err));
         setManifestLoading(false);
       });
@@ -426,6 +428,8 @@ export function ForecastStoreProvider({
     const startMark = `wf2:stat-swap-start-${reqId}`;
     const endMark = `wf2:stat-swap-end-${reqId}`;
     safePerfMark(startMark);
+    setLayerGrid(null);
+    setDomainPeaks(null);
     setLayerLoading(true);
     setLayerError(null);
 
@@ -453,6 +457,8 @@ export function ForecastStoreProvider({
       })
       .catch((err: unknown) => {
         if (reqId !== layerReqIdRef.current) return;
+        setLayerGrid(null);
+        setDomainPeaks(null);
         setLayerError(toErrorMessage(err));
         setLayerLoading(false);
         safePerfMark(endMark);
@@ -477,6 +483,7 @@ export function ForecastStoreProvider({
     const startMark = `wf2:point-query-start-${reqId}`;
     const endMark = `wf2:point-query-end-${reqId}`;
     safePerfMark(startMark);
+    setSelectedAnalysis(null);
     setPointLoading(true);
     setPointError(null);
 
@@ -498,6 +505,7 @@ export function ForecastStoreProvider({
       })
       .catch((err: unknown) => {
         if (reqId !== pointReqIdRef.current) return;
+        setSelectedAnalysis(null);
         setPointError(toErrorMessage(err));
         setPointLoading(false);
         safePerfMark(endMark);
@@ -738,8 +746,8 @@ export function ForecastStoreProvider({
         patch.overlayOpacity !== undefined
           ? { ...patch, overlayOpacity: clampOverlayOpacity(patch.overlayOpacity) }
           : patch;
-      const updated = storage.update({ basemapLayout: normalizedPatch });
-      setBasemapLayoutState(updated.basemapLayout);
+      storage.update({ basemapLayout: normalizedPatch });
+      setBasemapLayoutState((prev) => sanitizeBasemapPrefs({ ...prev, ...normalizedPatch }));
       setStorageAvailable(storage.isPersistentAvailable());
     },
     [storage],

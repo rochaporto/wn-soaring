@@ -267,58 +267,10 @@ describe('urlCodec (CUI-2.3 + CUI-3.1)', () => {
   it('round-trips all 10 CUI-2.3 params plus scenario with exact fidelity', () => {
     const cases: UrlState[] = [
       DEFAULT_URL_STATE,
-      {
-        layer: 'wstar',
-        day: 0,
-        hour: 8,
-        stat: 'p10',
-        polar: 'club',
-        basemap: 'osm',
-        view: 'skewt',
-        dock: 'bottom',
-        z: 5,
-        pt: { kind: 'airfield', id: 'LOWI', lat: 47.26, lng: 11.34 },
-        scenario: 'empty',
-      },
-      {
-        layer: 'hcrit',
-        day: 4,
-        hour: 19,
-        stat: 'p90',
-        polar: 'open',
-        basemap: 'gmaps',
-        view: 'split',
-        dock: 'side',
-        z: 12,
-        pt: { kind: 'coords', lat: 46.5312, lng: 9.8845 },
-        scenario: 'loading',
-      },
-      {
-        layer: 'xc',
-        day: 2,
-        hour: 13,
-        stat: 'spread',
-        polar: '15m',
-        basemap: 'offline-relief',
-        view: 'meteogram',
-        dock: 'bottom',
-        z: 8.6,
-        pt: { kind: 'coords', lat: -90, lng: -180 },
-        scenario: 'error',
-      },
-      {
-        layer: 'pfd',
-        day: 3,
-        hour: 15,
-        stat: 'p50',
-        polar: '18m',
-        basemap: 'osm',
-        view: 'skewt',
-        dock: 'side',
-        z: 9.25,
-        pt: { kind: 'coords', lat: 90, lng: 180 },
-        scenario: 'rbac',
-      },
+      { layer: 'wstar', day: 0, hour: 8, stat: 'p10', polar: 'club', basemap: 'osm', view: 'skewt', dock: 'bottom', z: 5, pt: { kind: 'airfield', id: 'LOWI', lat: 47.26, lng: 11.34 }, scenario: 'empty' },
+      { layer: 'hcrit', day: 4, hour: 19, stat: 'p90', polar: 'open', basemap: 'gmaps', view: 'split', dock: 'side', z: 12, pt: { kind: 'coords', lat: 46.5312, lng: 9.8845 }, scenario: 'loading' },
+      { layer: 'xc', day: 2, hour: 13, stat: 'spread', polar: '15m', basemap: 'offline-relief', view: 'meteogram', dock: 'bottom', z: 8.6, pt: { kind: 'coords', lat: -90, lng: -180 }, scenario: 'error' },
+      { layer: 'pfd', day: 3, hour: 15, stat: 'p50', polar: '18m', basemap: 'osm', view: 'skewt', dock: 'side', z: 9.25, pt: { kind: 'coords', lat: 90, lng: 180 }, scenario: 'rbac' },
     ];
 
     for (const input of cases) {
@@ -347,21 +299,8 @@ describe('urlCodec (CUI-2.3 + CUI-3.1)', () => {
     expect(result.presentKeys.size).toBe(0);
     expect(result.rejectedKeys).toEqual(
       expect.arrayContaining([
-        'unknown',
-        'LAYER',
-        '__proto__',
-        'constructor',
-        'layer',
-        'day',
-        'hour',
-        'stat',
-        'polar',
-        'basemap',
-        'view',
-        'dock',
-        'z',
-        'pt',
-        'scenario',
+        'unknown', 'LAYER', '__proto__', 'constructor', 'layer', 'day', 'hour', 'stat',
+        'polar', 'basemap', 'view', 'dock', 'z', 'pt', 'scenario',
       ]),
     );
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
@@ -369,31 +308,12 @@ describe('urlCodec (CUI-2.3 + CUI-3.1)', () => {
 
   it('rejects boundary-violating day, hour, zoom, and coordinate strings', () => {
     const invalidCases: Array<[string, keyof UrlState]> = [
-      ['?day=-1', 'day'],
-      ['?day=5', 'day'],
-      ['?day=1.5', 'day'],
-      ['?day=2abc', 'day'],
-      ['?day=NaN', 'day'],
-      ['?hour=7', 'hour'],
-      ['?hour=20', 'hour'],
-      ['?hour=12.5', 'hour'],
-      ['?hour=null', 'hour'],
-      ['?z=4.99', 'z'],
-      ['?z=12.01', 'z'],
-      ['?z=0', 'z'],
-      ['?z=-7', 'z'],
-      ['?z=Infinity', 'z'],
-      ['?z=1e1', 'z'],
-      ['?pt=90.01,9.88', 'pt'],
-      ['?pt=-90.01,9.88', 'pt'],
-      ['?pt=46.53,180.01', 'pt'],
-      ['?pt=46.53,-180.01', 'pt'],
-      ['?pt=NaN,9.88', 'pt'],
-      ['?pt=46.53,null', 'pt'],
-      ['?pt=46.53', 'pt'],
-      ['?pt=46.53,9.88,100', 'pt'],
-      ['?pt=UNKNOWN', 'pt'],
-      ['?pt=lszs', 'pt'],
+      ['?day=-1', 'day'], ['?day=5', 'day'], ['?day=1.5', 'day'], ['?day=2abc', 'day'], ['?day=NaN', 'day'],
+      ['?hour=7', 'hour'], ['?hour=20', 'hour'], ['?hour=12.5', 'hour'], ['?hour=null', 'hour'],
+      ['?z=4.99', 'z'], ['?z=12.01', 'z'], ['?z=0', 'z'], ['?z=-7', 'z'], ['?z=Infinity', 'z'], ['?z=1e1', 'z'],
+      ['?pt=90.01,9.88', 'pt'], ['?pt=-90.01,9.88', 'pt'], ['?pt=46.53,180.01', 'pt'], ['?pt=46.53,-180.01', 'pt'],
+      ['?pt=NaN,9.88', 'pt'], ['?pt=46.53,null', 'pt'], ['?pt=46.53', 'pt'], ['?pt=46.53,9.88,100', 'pt'],
+      ['?pt=UNKNOWN', 'pt'], ['?pt=lszs', 'pt'],
     ];
 
     for (const [qs, field] of invalidCases) {
@@ -1161,5 +1081,85 @@ describe('ForecastStoreProvider (DI store, orthogonal states, perf marks, zero s
     expect(fullUrl.startsWith('https://soaring.example/app?')).toBe(true);
     expect(fullUrl).not.toContain('old=1');
     expect(result.current.scrubberDisabled).toBe(true);
+  });
+
+  it('preserves URL-hydrated basemap backend when updating opacity or cvdSafe', async () => {
+    const storage = createPreferencesStorage(createMemoryStorageLike());
+    storage.update({ basemapLayout: { backend: 'offline-relief', overlayOpacity: 70, cvdSafe: false } });
+    const client = createFakeClient();
+
+    const { result } = renderHook(() => useForecastStore(), {
+      wrapper: makeWrapper({ client, initialSearch: '?basemap=osm', storage }),
+    });
+
+    expect(result.current.state.basemapLayout.backend).toBe('osm');
+    act(() => {
+      result.current.actions.setBasemapLayout({ overlayOpacity: 85 });
+      result.current.actions.setBasemapLayout({ cvdSafe: true });
+    });
+
+    expect(result.current.state.basemapLayout.backend).toBe('osm');
+    expect(result.current.state.basemapLayout.overlayOpacity).toBe(85);
+    expect(result.current.state.basemapLayout.cvdSafe).toBe(true);
+    expect(parseUrlState(result.current.actions.shareUrl()).basemap).toBe('osm');
+
+    // Explicit backend switch still updates and persists.
+    act(() => {
+      result.current.actions.setBasemapLayout({ backend: 'gmaps' });
+    });
+    expect(result.current.state.basemapLayout.backend).toBe('gmaps');
+    expect(storage.read().basemapLayout.backend).toBe('gmaps');
+  });
+
+  it('clears stale selectedAnalysis and layerGrid/domainPeaks when subsequent fetches reject', async () => {
+    const client = createFakeClient({
+      pfdSpreadMaxKm: 100,
+      onGetPointAnalysis(req) {
+        if (Math.abs(req.lat - 47.26) < 0.01 && Math.abs(req.lng - 11.34) < 0.01) {
+          return Promise.reject(new Error('LOWI point analysis failed'));
+        }
+        return Promise.resolve(makeFakePointAnalysis(req, { pfdSpread: 200 }));
+      },
+      onGetLayerGrid(req) {
+        if (req.layer === 'wstar') {
+          return Promise.reject(new Error('wstar grid failed'));
+        }
+        return Promise.resolve(makeFakeLayerGrid(req));
+      },
+    });
+    const storage = createPreferencesStorage(createMemoryStorageLike());
+
+    const { result } = renderHook(() => useForecastStore(), {
+      wrapper: makeWrapper({ client, initialSearch: '?pt=LSZS', storage }),
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.selectedAnalysis?.airfield?.id).toBe('LSZS');
+      expect(result.current.state.layerGrid?.layer).toBe('pfd');
+    });
+    expect(selectIsHighSpread(result.current.state)).toBe(true);
+
+    // Selecting LOWI whose point query rejects must clear LSZS's stale analysis & high spread.
+    act(() => {
+      result.current.actions.selectAirfield('LOWI');
+    });
+    await waitFor(() => {
+      expect(result.current.state.pointError).toBe('LOWI point analysis failed');
+      expect(result.current.state.pointLoading).toBe(false);
+    });
+    expect(result.current.state.selectedAnalysis).toBeNull();
+    expect(selectIsHighSpread(result.current.state)).toBe(false);
+    expect(result.current.state.outsideDomain).toBe(false);
+
+    // Switching to wstar whose layer query rejects must clear stale layerGrid and domainPeaks.
+    act(() => {
+      result.current.actions.setLayer('wstar');
+    });
+    await waitFor(() => {
+      expect(result.current.state.layerError).toBe('wstar grid failed');
+      expect(result.current.state.layerLoading).toBe(false);
+    });
+    expect(result.current.state.layerGrid).toBeNull();
+    expect(result.current.state.domainPeaks).toBeNull();
   });
 });

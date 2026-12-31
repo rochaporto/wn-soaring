@@ -95,7 +95,7 @@ function sanitizePin(raw: unknown): LocalPin | null {
   };
 }
 
-function sanitizeBasemapPrefs(raw: unknown): PersistedBasemapPrefs {
+export function sanitizeBasemapPrefs(raw: unknown): PersistedBasemapPrefs {
   if (!isPlainRecord(raw)) return DEFAULT_BASEMAP_PREFS;
   const backend =
     typeof raw.backend === 'string' && VALID_BACKENDS.has(raw.backend)
