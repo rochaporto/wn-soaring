@@ -191,13 +191,31 @@ describe('checkPublicRepoBoundary', () => {
     const cleanDoc = [
       '# wn-soaring',
       'Deploy to GitHub Pages or upload `dist/` to `gs://<your-bucket>/wn-soaring/`.',
+      'Or upload directly to gs://<your-bucket>.',
       'You can also pass `gs://${GCS_BUCKET}/dist` or `gs://YOUR_BUCKET/app`.',
       'External links like https://go.dev/doc and https://github.com/org/go/blob/main/README.md are public.',
+      'Unrelated domains like notcorp.google.com, my-corp.google.com, and notcorp.goog are not corp subdomains.',
       'Words like cyborg and logo/icon.png are safe.',
     ].join('\n');
 
     const result = checkPublicRepoBoundary(cleanDoc, 'docs/deployment.md');
     expect(result).toEqual({ ok: true, violations: [] });
+  });
+
+  it('flags wildcard and leading-dot internal corp domain forms', () => {
+    const wildcardDoc = [
+      'Never link to *.corp.google.com or .corp.google.com.',
+      'Also forbid *.corp.goog and .corp.goog.',
+    ].join('\n');
+
+    const result = checkPublicRepoBoundary(wildcardDoc, 'README.md');
+    expect(result.ok).toBe(false);
+    expect(
+      result.violations.filter((v) => v.includes('README.md:1') && v.includes('corp.google.com')),
+    ).toHaveLength(2);
+    expect(
+      result.violations.filter((v) => v.includes('README.md:2') && v.includes('corp.goog')),
+    ).toHaveLength(2);
   });
 
   it('flags corp domains, bare go/ shortlinks, google3/, internal gs:// buckets, corp terms, and credentials', () => {

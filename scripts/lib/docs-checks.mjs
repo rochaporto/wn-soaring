@@ -147,10 +147,10 @@ export function checkPublicRepoBoundary(text, fileLabel = '<input>') {
 
   /** @type {readonly { rule: string; regex: RegExp; redact?: () => string }[]} */
   const staticRules = [
-    { rule: 'corp.google.com', regex: /(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)*corp\.google\.com)\b/gi },
-    { rule: 'corp.goog', regex: /(?:^|[^a-z0-9.-])((?:[a-z0-9-]+\.)*corp\.goog)\b/gi },
+    { rule: 'corp.google.com', regex: /(?<![a-z0-9-])((?:(?:\*|[a-z0-9-]+)\.)*corp\.google\.com)\b/gi },
+    { rule: 'corp.goog', regex: /(?<![a-z0-9-])((?:(?:\*|[a-z0-9-]+)\.)*corp\.goog)\b/gi },
     { rule: 'go-shortlink', regex: /(?:https?:\/\/|(?<![/\w.-]))(go\/[a-z0-9_-]+)/gi },
-    { rule: 'google3-path', regex: /(?:^|[^a-z0-9_-])(google3\/[^\s"'`)\]]*)/gi },
+    { rule: 'google3-path', regex: /(?<![a-z0-9_-])(google3\/[^\s"'`)\],;]*)/gi },
     { rule: 'corp-workflow-ref', regex: /\b(piper|citc|stubby|borg)\b/gi },
     { rule: 'google-api-key', regex: /(AIza[0-9A-Za-z_-]{35})/g, redact: () => 'AIza<redacted>' },
     { rule: 'github-pat', regex: /\b(ghp_[0-9A-Za-z]{36})\b/g, redact: () => 'ghp_<redacted>' },
@@ -174,7 +174,8 @@ export function checkPublicRepoBoundary(text, fileLabel = '<input>') {
     gcsRegex.lastIndex = 0;
     let gcsMatch;
     while ((gcsMatch = gcsRegex.exec(line)) !== null) {
-      const bucket = (gcsMatch[1] ?? '').split('/')[0] ?? '';
+      const cleaned = (gcsMatch[1] ?? '').replace(/[.:!?]+$/, '');
+      const bucket = cleaned.split('/')[0] ?? '';
       if (!isGenericGcsBucketPlaceholder(bucket)) {
         violations.push(`${fileLabel}:${lineNo} [internal-gcs-bucket] non-placeholder gs:// bucket: gs://${bucket}`);
       }
