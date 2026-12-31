@@ -28,8 +28,6 @@ const PREVIEW_HOST = '127.0.0.1';
 const DEFAULT_PLAYWRIGHT_CACHE = '/var/cache/playwright';
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
-const HIDE_HARNESS_CSS = '[data-testid="dev-scenario-harness"] { display: none !important; }';
-
 const SHOTS = Object.freeze([
   { id: '01-hero-pfd', relativePath: 'docs/screenshots/01-hero-pfd.png', query: '?layer=pfd&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=7', theme: 'light', hideHarness: true, openMapLayout: false, expectedLayer: 'pfd', expectedDock: 'side', expectedView: 'meteogram' },
   { id: '02-wstar-split', relativePath: 'docs/screenshots/02-wstar-split.png', query: '?layer=wstar&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=split&dock=bottom&pt=LOWI&z=7.6', theme: 'light', hideHarness: true, openMapLayout: false, expectedLayer: 'wstar', expectedDock: 'bottom', expectedView: 'split' },
@@ -786,7 +784,7 @@ async function waitForSettledWorkspace(page, shot) {
   await waitForStableContourSettle(page);
 }
 
-async function assertPreSaveInvariants(page, shot, telemetry) {
+async function assertPreSaveInvariants(page, shot, telemetry, clipY) {
   if (telemetry.pageErrors.length > 0) {
     throw new Error(`${shot.id}: pageerror detected: ${telemetry.pageErrors.join(' | ')}`);
   }
@@ -813,19 +811,39 @@ async function assertPreSaveInvariants(page, shot, telemetry) {
     throw new Error(`${shot.id}: MapAttributionFooter rendered empty text`);
   }
 
-  // Verify harness visibility contract strictly.
+  // Verify harness visibility contract non-vacuously (zero CSS injection).
   const harness = page.locator('[data-testid="dev-scenario-harness"]');
   const harnessControls = page.locator('.wf2-harness-controls');
   if (shot.hideHarness) {
-    if (await harness.isVisible()) {
-      throw new Error(`${shot.id}: DevScenarioHarness must be hidden in Shots 1-4`);
+    if ((await harnessControls.count()) !== 0 || (await harnessControls.isVisible())) {
+      throw new Error(`${shot.id}: DevScenarioHarness controls must be unmounted in Shots 1-4`);
     }
-    if (await harnessControls.isVisible()) {
-      throw new Error(`${shot.id}: DevScenarioHarness controls must be hidden in Shots 1-4`);
+    if ((await harness.count()) > 0 && (await harness.isVisible())) {
+      const barBox = await harness.boundingBox();
+      const headerBox = await page.locator('.wn-top-header').boundingBox();
+      if (!barBox || !headerBox) {
+        throw new Error(`${shot.id}: missing harness or header geometry for clip verification`);
+      }
+      if (barBox.y + barBox.height > clipY + 0.5) {
+        throw new Error(
+          `${shot.id}: DevScenarioHarness bar bottom (${barBox.y + barBox.height}) intrudes into clipY=${clipY}`,
+        );
+      }
+      if (headerBox.y < clipY - 0.5) {
+        throw new Error(
+          `${shot.id}: TopHeader top (${headerBox.y}) is clipped above clipY=${clipY}`,
+        );
+      }
     }
   } else {
+    if (clipY !== 0) {
+      throw new Error(`${shot.id}: Shot 5 must capture full unclipped viewport (clipY=${clipY})`);
+    }
     if (!(await harness.isVisible()) || !(await harnessControls.isVisible())) {
       throw new Error(`${shot.id}: DevScenarioHarness must be visible and expanded in Shot 5`);
+    }
+    if (!(await page.locator('[data-testid="scenario-btn-populated"]').isVisible())) {
+      throw new Error(`${shot.id}: DevScenarioHarness scenario buttons must be visible in Shot 5`);
     }
   }
 
@@ -946,20 +964,6 @@ async function captureShot(browser, baseUrl, shot) {
   });
 
   try {
-    if (shot.hideHarness) {
-      await context.addInitScript((css) => {
-        const inject = () => {
-          if (document.getElementById('wf2-docs-hide-harness')) return;
-          const style = document.createElement('style');
-          style.id = 'wf2-docs-hide-harness';
-          style.textContent = css;
-          (document.head || document.documentElement).appendChild(style);
-        };
-        if (document.documentElement) inject();
-        document.addEventListener('DOMContentLoaded', inject, { once: true });
-      }, HIDE_HARNESS_CSS);
-    }
-
     const page = await context.newPage();
     const telemetry = {
       consoleErrors: [],
@@ -980,10 +984,6 @@ async function captureShot(browser, baseUrl, shot) {
     });
 
     await page.goto(`${baseUrl}/${shot.query}`, { waitUntil: 'domcontentloaded' });
-    if (shot.hideHarness) {
-      await page.addStyleTag({ content: HIDE_HARNESS_CSS });
-    }
-
     await waitForSettledWorkspace(page, shot);
 
     if (shot.theme === 'dark') {
@@ -1020,11 +1020,45 @@ async function captureShot(browser, baseUrl, shot) {
       await waitForStableContourSettle(page);
     }
 
-    await assertPreSaveInvariants(page, shot, telemetry);
+    let clipY = 0;
+    if (shot.hideHarness) {
+      // src/App.tsx unconditionally mounts <DevScenarioHarness /> in vite preview
+      // (required by tests/e2e/wf2.spec.ts). Collapse it via the real UI button so
+      // .wf2-harness-controls unmounts from the DOM without CSS injection, then
+      // expand the viewport by the collapsed bar height and clip the 1440x900
+      // user-facing workspace cleanly below the bar.
+      const harness = page.locator('[data-testid="dev-scenario-harness"]');
+      if ((await harness.count()) > 0 && (await harness.isVisible())) {
+        const collapseBtn = page.getByRole('button', { name: 'Collapse scenario harness' });
+        if ((await collapseBtn.count()) > 0 && (await collapseBtn.isVisible())) {
+          await collapseBtn.click();
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => {
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
+          });
+        }
+        await page.locator('.wf2-harness-controls').waitFor({ state: 'detached', timeout: 5_000 });
+        const barBox = await harness.boundingBox();
+        if (!barBox || barBox.height <= 0) {
+          throw new Error(`${shot.id}: collapsed DevScenarioHarness has invalid bounding box`);
+        }
+        clipY = Math.ceil(barBox.y + barBox.height);
+        await page.setViewportSize({
+          width: VIEWPORT.width,
+          height: VIEWPORT.height + clipY,
+        });
+        await waitForStableContourSettle(page);
+      }
+    }
+
+    await assertPreSaveInvariants(page, shot, telemetry, clipY);
 
     const rawPng = await page.screenshot({
       type: 'png',
       fullPage: false,
+      clip: { x: 0, y: clipY, width: VIEWPORT.width, height: VIEWPORT.height },
       animations: 'disabled',
     });
     const optimized = optimizeScreenshotPng(rawPng);

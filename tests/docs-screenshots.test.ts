@@ -170,6 +170,11 @@ describe('scripts/capture-docs.mjs static contract', () => {
     expect(source).toContain('deviceScaleFactor');
     expect(source).toContain('map-attribution-footer');
     expect(source).toContain('dev-scenario-harness');
+    expect(source).toContain('Collapse scenario harness');
+    expect(source).toContain('wf2-harness-controls');
+    expect(source).not.toContain('HIDE_HARNESS_CSS');
+    expect(source).not.toContain('addStyleTag');
+    expect(source).not.toContain('display: none');
     expect(source).toContain('finally');
 
     for (const relPath of DEFAULT_ALL_SHOTS) {
