@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasemapProvider, BasemapStyle, ViewportState } from '../../contracts/basemap';
@@ -719,5 +720,89 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     const registeredHandler = wheelAddCall![1];
     unmount();
     expect(removeSpy).toHaveBeenCalledWith('wheel', registeredHandler);
+  });
+
+  it('paints the iso-contour overlay after React.StrictMode mount -> cleanup -> remount', async () => {
+    const overlayCtx = makeFake2DContext();
+    const basemapCtx = makeFake2DContext();
+    const offscreenCtx = makeFake2DContext();
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      const testId = this.getAttribute('data-testid');
+      if (testId === 'overlay-canvas') return overlayCtx;
+      if (testId === 'basemap-canvas') return basemapCtx;
+      return offscreenCtx;
+    });
+
+    const markSpy = vi.spyOn(performance, 'mark');
+    let latestStore: ForecastStoreContextValue | null = null;
+    const storage = createPreferencesStorage(null);
+    const client = makeMockForecastClient();
+    const fakeBase = makeFakeBasemapProvider();
+
+    render(
+      <StrictMode>
+        <ForecastStoreProvider client={client} env={DEFAULT_ENV} storage={storage} initialSearch="">
+          <StoreHarness
+            onStore={(s) => {
+              latestStore = s;
+            }}
+          />
+          <IsoContourMapStage
+            basemapProvider={fakeBase.provider}
+            settleDelayMs={60}
+            defaultWidth={960}
+            defaultHeight={640}
+          />
+        </ForecastStoreProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(latestStore?.state.layerGrid).not.toBeNull();
+    });
+
+    // After StrictMode's mount -> cleanup -> remount cycle, the live renderer must paint the overlay
+    const overlayDrawCalls = (overlayCtx.drawImage as ReturnType<typeof vi.fn>).mock.calls.length;
+    const overlayPutCalls = (overlayCtx.putImageData as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(overlayDrawCalls + overlayPutCalls).toBeGreaterThan(0);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_START);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_END);
+  });
+
+  it('ignores keyboard zoom shortcuts when ctrlKey, metaKey, or altKey is pressed', async () => {
+    const { getStore } = renderStage({ width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    const stageEl = screen.getByTestId('iso-contour-map-stage');
+    const pill = screen.getByTestId('zoom-level-pill');
+    expect(pill.textContent).toBe('z7.0');
+
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      const evt = new KeyboardEvent('keydown', {
+        key: '+',
+        bubbles: true,
+        cancelable: true,
+        ...modifier,
+      });
+      act(() => {
+        stageEl.dispatchEvent(evt);
+      });
+      expect(evt.defaultPrevented).toBe(false);
+      expect(pill.textContent).toBe('z7.0');
+    }
+
+    // Zoom in once cleanly without modifiers, then verify Ctrl+0 / Cmd+- do not hijack browser zoom
+    fireEvent.keyDown(stageEl, { key: '+' });
+    expect(pill.textContent).toBe('z7.5');
+
+    fireEvent.keyDown(stageEl, { key: '-', metaKey: true });
+    fireEvent.keyDown(stageEl, { key: '0', ctrlKey: true });
+    fireEvent.keyDown(stageEl, { key: '0', altKey: true });
+    expect(pill.textContent).toBe('z7.5');
   });
 });

@@ -105,17 +105,6 @@ export function IsoContourMapStage({
   }));
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
-  if (rendererRef.current === null) {
-    rendererRef.current = createIsoContourRenderer();
-  }
-
-  useEffect(() => {
-    const renderer = rendererRef.current;
-    return () => {
-      renderer?.dispose();
-    };
-  }, []);
-
   // Track stage container size via ResizeObserver when available.
   useEffect(() => {
     const el = stageRef.current;
@@ -232,6 +221,22 @@ export function IsoContourMapStage({
       }
     }
   }, []);
+
+  // Own IsoContourRenderer lifecycle in useEffect so React.StrictMode mount -> cleanup -> remount
+  // creates a fresh renderer, disposes + clears the ref on cleanup, and redraws on mount/remount.
+  useEffect(() => {
+    const renderer = rendererRef.current ?? createIsoContourRenderer();
+    rendererRef.current = renderer;
+    lastDrawnMetricsRef.current = null;
+    drawCanvases(metricsRef.current, isInteractingRef.current);
+    return () => {
+      renderer.dispose();
+      if (rendererRef.current === renderer) {
+        rendererRef.current = null;
+      }
+      lastDrawnMetricsRef.current = null;
+    };
+  }, [drawCanvases]);
 
   // Re-render canvases when grid, viewport, theme, style, CVD, or provider changes.
   useEffect(() => {
@@ -432,6 +437,9 @@ export function IsoContourMapStage({
 
   const handleKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLElement>) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
         return;
