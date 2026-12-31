@@ -1,4 +1,12 @@
 import type { GeoBounds } from '../../contracts/forecast';
+import {
+  clamp,
+  fbm,
+  lakeCutoutEllipse,
+  lakeCutoutSegment,
+  ridgeSegment,
+  valNoise,
+} from '../../data/grids/noise';
 import { DOMAIN_BOUNDS, DOMAIN_TILE_BOUNDS, DOMAIN_TILE_Z } from '../../domain/geo';
 
 export interface ReliefTileExtent {
@@ -205,83 +213,11 @@ export const ALPINE_CITIES: readonly CityLabel[] = Object.freeze([
   { name: 'Salzburg', lat: 47.8, lng: 13.05 },
 ]);
 
-function clamp(value: number, min: number, max: number): number {
-  if (value < min) return min;
-  if (value > max) return max;
-  return value;
-}
-
-function hash2(ix: number, iy: number): number {
-  let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h ^= h >>> 16;
-  return (h >>> 0) * 2.3283064365386963e-10;
-}
-
-function valueNoise(x: number, y: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const a = hash2(ix, iy);
-  const b = hash2(ix + 1, iy);
-  const c = hash2(ix, iy + 1);
-  const d = hash2(ix + 1, iy + 1);
-  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-}
-
-function fbm3(x: number, y: number): number {
-  return (
-    0.54 * valueNoise(x, y) +
-    0.29 * valueNoise(x * 2.07 + 13.4, y * 2.03 + 7.1) +
-    0.17 * valueNoise(x * 4.19 + 29.2, y * 4.11 + 19.8)
-  );
-}
-
-function ridgeEnvelope(
-  lat: number,
-  lng: number,
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number,
-  halfWidth: number,
-): number {
-  const dx = lng2 - lng1;
-  const dy = lat2 - lat1;
-  const len2 = dx * dx + dy * dy;
-  let t = len2 > 0 ? ((lng - lng1) * dx + (lat - lat1) * dy) / len2 : 0;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const px = lng1 + t * dx;
-  const py = lat1 + t * dy;
-  const dLat = lat - py;
-  const dLng = (lng - px) * 0.68;
-  const d2 = dLat * dLat + dLng * dLng;
-  return Math.exp(-d2 / (2 * halfWidth * halfWidth));
-}
-
 function lakeField(lat: number, lng: number, lake: AlpineLakeSpec): number {
   if (lake.kind === 'ellipse') {
-    const d1 = (lat - lake.centerLat) / lake.radiusLat;
-    const d2 = (lng - lake.centerLng) / lake.radiusLng;
-    const r2 = d1 * d1 + d2 * d2;
-    return Math.exp(-0.5 * r2 * Math.sqrt(r2));
+    return lakeCutoutEllipse(lat, lng, lake.centerLat, lake.centerLng, lake.radiusLat, lake.radiusLng);
   }
-  const dx = lake.lng2 - lake.lng1;
-  const dy = lake.lat2 - lake.lat1;
-  const len2 = dx * dx + dy * dy;
-  let t = len2 > 0 ? ((lng - lake.lng1) * dx + (lat - lake.lat1) * dy) / len2 : 0;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const px = lake.lng1 + t * dx;
-  const py = lake.lat1 + t * dy;
-  const dLat = lat - py;
-  const dLng = (lng - px) * 0.68;
-  const r2 = (dLat * dLat + dLng * dLng) / (lake.halfWidth * lake.halfWidth);
-  return Math.exp(-0.5 * r2 * Math.sqrt(r2));
+  return lakeCutoutSegment(lat, lng, lake.lat1, lake.lng1, lake.lat2, lake.lng2, lake.halfWidth);
 }
 
 /**
@@ -293,7 +229,7 @@ export function sampleAlpineSurface(lat: number, lng: number): AlpineSurfaceSamp
   let mittelgebirge = 0;
   for (let i = 0; i < ALPINE_RANGES.length; i++) {
     const r = ALPINE_RANGES[i];
-    const v = ridgeEnvelope(lat, lng, r.lat1, r.lng1, r.lat2, r.lng2, r.halfWidth);
+    const v = ridgeSegment(lat, lng, r.lat1, r.lng1, r.lat2, r.lng2, r.halfWidth);
     if (r.category === 'alpine') {
       if (v > alpineRelief) alpineRelief = v;
     } else if (v > mittelgebirge) {
@@ -314,7 +250,7 @@ export function sampleAlpineSurface(lat: number, lng: number): AlpineSurfaceSamp
   }
   const lakeMask = Math.max(swissLakes, italianLakes);
 
-  const rhineGraben = ridgeEnvelope(
+  const rhineGraben = ridgeSegment(
     lat,
     lng,
     ALPINE_VALLEYS[0].lat1,
@@ -323,7 +259,7 @@ export function sampleAlpineSurface(lat: number, lng: number): AlpineSurfaceSamp
     ALPINE_VALLEYS[0].lng2,
     ALPINE_VALLEYS[0].halfWidth,
   );
-  const rhoneValley = ridgeEnvelope(
+  const rhoneValley = ridgeSegment(
     lat,
     lng,
     ALPINE_VALLEYS[1].lat1,
@@ -332,7 +268,7 @@ export function sampleAlpineSurface(lat: number, lng: number): AlpineSurfaceSamp
     ALPINE_VALLEYS[1].lng2,
     ALPINE_VALLEYS[1].halfWidth,
   );
-  const innValley = ridgeEnvelope(
+  const innValley = ridgeSegment(
     lat,
     lng,
     ALPINE_VALLEYS[2].lat1,
@@ -343,9 +279,9 @@ export function sampleAlpineSurface(lat: number, lng: number): AlpineSurfaceSamp
   );
   const poInversion = lat < 45.85 ? clamp((45.85 - lat) / 0.55, 0, 1) : 0;
 
-  const elevNoise = fbm3(lng * 3.1, lat * 4.2);
+  const elevNoise = fbm(lng * 3.1, lat * 4.2);
   // Subtle higher-frequency micro-ridge texture for crisp hillshade facets
-  const microDetail = (valueNoise(lng * 14.5 + 3.7, lat * 18.2 + 5.1) - 0.5) * 180 * alpineRelief;
+  const microDetail = (valNoise(lng * 14.5 + 3.7, lat * 18.2 + 5.1) - 0.5) * 180 * alpineRelief;
 
   let elev =
     340 +
