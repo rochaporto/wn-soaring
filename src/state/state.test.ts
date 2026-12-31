@@ -645,52 +645,27 @@ describe('pure selectors', () => {
       hcritSpreadMaxM: 600,
       highSpread: false,
     };
+    const baseInput = {
+      scenario: 'populated' as const,
+      polar: '18m' as const,
+      hour: 14,
+      domainPeaks: basePeaks,
+      selectedAnalysis: null,
+      layerGrid: null,
+    };
 
     // Exact boundary values must be false (> not >=).
-    expect(
-      selectIsHighSpread({
-        scenario: 'populated',
-        polar: '18m',
-        hour: 14,
-        domainPeaks: basePeaks,
-        selectedAnalysis: null,
-        layerGrid: null,
-      }),
-    ).toBe(false);
-
+    expect(selectIsHighSpread(baseInput)).toBe(false);
     // PFD spread 151 km -> true.
-    expect(
-      selectIsHighSpread({
-        scenario: 'populated',
-        polar: '18m',
-        hour: 14,
-        domainPeaks: { ...basePeaks, pfdSpreadMaxKm: 151 },
-        selectedAnalysis: null,
-        layerGrid: null,
-      }),
-    ).toBe(true);
-
+    expect(selectIsHighSpread({ ...baseInput, domainPeaks: { ...basePeaks, pfdSpreadMaxKm: 151 } })).toBe(true);
     // Hcrit spread 601 m -> true.
-    expect(
-      selectIsHighSpread({
-        scenario: 'populated',
-        polar: '18m',
-        hour: 14,
-        domainPeaks: { ...basePeaks, hcritSpreadMaxM: 601 },
-        selectedAnalysis: null,
-        layerGrid: null,
-      }),
-    ).toBe(true);
-
+    expect(selectIsHighSpread({ ...baseInput, domainPeaks: { ...basePeaks, hcritSpreadMaxM: 601 } })).toBe(true);
     // Empty scenario suppresses high spread.
     expect(
       selectIsHighSpread({
+        ...baseInput,
         scenario: 'empty',
-        polar: '18m',
-        hour: 14,
         domainPeaks: { ...basePeaks, pfdSpreadMaxKm: 240, highSpread: true },
-        selectedAnalysis: null,
-        layerGrid: null,
       }),
     ).toBe(false);
 
@@ -699,16 +674,7 @@ describe('pure selectors', () => {
       { lat: 46.53, lng: 9.88, day: 0 },
       { pfdSpread: 165, hcritSpread: 200 },
     );
-    expect(
-      selectIsHighSpread({
-        scenario: 'populated',
-        polar: '18m',
-        hour: 14,
-        domainPeaks: null,
-        selectedAnalysis: highSpreadPoint,
-        layerGrid: null,
-      }),
-    ).toBe(true);
+    expect(selectIsHighSpread({ ...baseInput, domainPeaks: null, selectedAnalysis: highSpreadPoint })).toBe(true);
   });
 
   it('selectActiveModel, selectForecastDate, and selectEffectiveBasemapBackend enforce domain & CSP rules', () => {
@@ -730,22 +696,13 @@ describe('pure selectors', () => {
       ).toBe('offline-relief');
     }
     expect(
-      selectEffectiveBasemapBackend({
-        basemapLayout: { backend: 'osm' },
-        env: { enableLiveTiles: true, enableGmapsBasemap: false },
-      }),
+      selectEffectiveBasemapBackend({ basemapLayout: { backend: 'osm' }, env: { enableLiveTiles: true, enableGmapsBasemap: false } }),
     ).toBe('osm');
     expect(
-      selectEffectiveBasemapBackend({
-        basemapLayout: { backend: 'gmaps' },
-        env: { enableLiveTiles: true, enableGmapsBasemap: false },
-      }),
+      selectEffectiveBasemapBackend({ basemapLayout: { backend: 'gmaps' }, env: { enableLiveTiles: true, enableGmapsBasemap: false } }),
     ).toBe('offline-relief');
     expect(
-      selectEffectiveBasemapBackend({
-        basemapLayout: { backend: 'gmaps' },
-        env: { enableLiveTiles: true, enableGmapsBasemap: true },
-      }),
+      selectEffectiveBasemapBackend({ basemapLayout: { backend: 'gmaps' }, env: { enableLiveTiles: true, enableGmapsBasemap: true } }),
     ).toBe('gmaps');
   });
 });
