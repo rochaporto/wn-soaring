@@ -24,6 +24,7 @@ export {
   recenterOnAlps,
   resolveUiStateVisibility,
   type DemoScenarioOption,
+  type RecenterOnAlpsOptions,
   type UiStateVisibility,
   type UiStateVisibilityInput,
 } from './stateLogic';

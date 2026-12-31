@@ -466,6 +466,86 @@ describe('StateOverlays', () => {
     expect(getStore().state.centerLng).toBe(DOMAIN_CENTER.lng);
   });
 
+  it('preserves in-domain airfield, in-domain coords, and null selection when recentering from an out-of-domain pan', async () => {
+    const fake = createFakeClient();
+    const { getStore } = renderWithStore({ client: fake.client, syncUrl: true });
+    const lowi = CANONICAL_AIRFIELDS.find((af) => af.id === 'LOWI')!;
+
+    await waitFor(() => {
+      expect(getStore().state.manifest).not.toBeNull();
+    });
+
+    // 1. Pilot selects LOWI, pans map center outside domain, and clicks Recenter on Alps.
+    act(() => {
+      getStore().actions.selectAirfield('LOWI');
+    });
+    await waitFor(() => {
+      const pt = getStore().state.selectedPoint;
+      expect(pt?.kind === 'airfield' ? pt.id : null).toBe('LOWI');
+    });
+    const pointCallsBeforePan = fake.getPointAnalysis.mock.calls.length;
+
+    act(() => {
+      getStore().actions.setViewport({ zoom: 9, centerLat: 53.0, centerLng: 13.0 });
+    });
+    expect(await screen.findByRole('button', { name: 'Recenter on Alps' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recenter on Alps' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Recenter on Alps' })).toBeNull();
+    });
+
+    expect(getStore().state.centerLat).toBe(DOMAIN_CENTER.lat);
+    expect(getStore().state.centerLng).toBe(DOMAIN_CENTER.lng);
+    expect(getStore().state.zoom).toBe(DOMAIN_TILE_Z);
+    expect(getStore().state.selectedPoint).toEqual({
+      kind: 'airfield',
+      id: 'LOWI',
+      lat: lowi.lat,
+      lng: lowi.lng,
+    });
+    expect(getStore().actions.shareUrl()).toContain('pt=LOWI');
+    expect(window.location.search).toContain('pt=LOWI');
+    expect(fake.getPointAnalysis.mock.calls.length).toBe(pointCallsBeforePan);
+
+    // 2. Pilot selects in-domain coordinates, pans outside domain, and clicks Recenter on Alps.
+    act(() => {
+      getStore().actions.selectCoords(47.0, 9.5);
+    });
+    await waitFor(() => {
+      expect(getStore().state.selectedPoint).toEqual({ kind: 'coords', lat: 47.0, lng: 9.5 });
+    });
+
+    act(() => {
+      getStore().actions.setViewport({ centerLat: 53.5, centerLng: -1.5 });
+    });
+    expect(await screen.findByRole('button', { name: 'Recenter on Alps' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recenter on Alps' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Recenter on Alps' })).toBeNull();
+    });
+
+    expect(getStore().state.selectedPoint).toEqual({ kind: 'coords', lat: 47.0, lng: 9.5 });
+    expect(getStore().actions.shareUrl()).toContain('pt=47,9.5');
+
+    // 3. Pilot has no selected point, pans outside domain, and clicks Recenter on Alps.
+    act(() => {
+      getStore().actions.clearSelectedPoint();
+      getStore().actions.setViewport({ centerLat: 53.5, centerLng: 13.0 });
+    });
+    expect(await screen.findByRole('button', { name: 'Recenter on Alps' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recenter on Alps' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Recenter on Alps' })).toBeNull();
+    });
+
+    expect(getStore().state.selectedPoint).toBeNull();
+    expect(getStore().state.centerLat).toBe(DOMAIN_CENTER.lat);
+    expect(getStore().state.centerLng).toBe(DOMAIN_CENTER.lng);
+  });
+
   it('renders stale and outsideDomain banners simultaneously without blocking controls', async () => {
     const fake = createFakeClient({ ch1Stale: true });
     const { getStore } = renderWithStore({ client: fake.client });

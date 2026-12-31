@@ -62,7 +62,12 @@ export function OutsideDomainBanner() {
       <button
         type="button"
         className="wf2-btn wf2-btn--primary"
-        onClick={() => recenterOnAlps(actions)}
+        onClick={() =>
+          recenterOnAlps(actions, {
+            currentPoint: state.selectedPoint,
+            pointOutsideDomain: state.outsideDomain,
+          })
+        }
       >
         Recenter on Alps
       </button>

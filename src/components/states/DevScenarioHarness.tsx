@@ -30,10 +30,10 @@ export function DevScenarioHarness({
   const lastInDomainPointRef = useRef<UrlPointTarget | null>(null);
   useEffect(() => {
     const pt = state.selectedPoint;
-    if (pt !== null && isInsideDomain(pt.lat, pt.lng)) {
+    if (pt !== null && !state.outsideDomain && isInsideDomain(pt.lat, pt.lng)) {
       lastInDomainPointRef.current = pt;
     }
-  }, [state.selectedPoint]);
+  }, [state.selectedPoint, state.outsideDomain]);
 
   const outsideDomainActive = isOutsideDomainState(state);
   const manifestStale = selectActiveModelInfo(state)?.stale ?? false;
@@ -50,7 +50,11 @@ export function DevScenarioHarness({
 
   const handleToggleOutsideDomain = () => {
     if (outsideDomainActive) {
-      recenterOnAlps(actions, lastInDomainPointRef.current);
+      recenterOnAlps(actions, {
+        currentPoint: state.selectedPoint,
+        pointOutsideDomain: state.outsideDomain,
+        restorePoint: lastInDomainPointRef.current,
+      });
     } else {
       actions.selectCoords(
         OUTSIDE_DOMAIN_PREVIEW_POINT.lat,

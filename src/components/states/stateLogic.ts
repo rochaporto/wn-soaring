@@ -112,12 +112,26 @@ export function resolveUiStateVisibility(state: UiStateVisibilityInput): UiState
   };
 }
 
+export interface RecenterOnAlpsOptions {
+  readonly currentPoint?: UrlPointTarget | null;
+  readonly pointOutsideDomain?: boolean;
+  readonly restorePoint?: UrlPointTarget | null;
+}
+
+function isSamePointTarget(a: UrlPointTarget, b: UrlPointTarget): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'airfield' && b.kind === 'airfield') {
+    return a.id === b.id;
+  }
+  return a.lat === b.lat && a.lng === b.lng;
+}
+
 export function recenterOnAlps(
   actions: Pick<
     ForecastStoreActions,
     'setViewport' | 'selectAirfield' | 'selectCoords' | 'clearSelectedPoint'
   >,
-  restorePoint?: UrlPointTarget | null,
+  options?: RecenterOnAlpsOptions,
 ): void {
   actions.setViewport({
     zoom: DEFAULT_URL_STATE.z,
@@ -125,7 +139,34 @@ export function recenterOnAlps(
     centerLng: DOMAIN_CENTER.lng,
   });
 
-  if (restorePoint && isInsideDomain(restorePoint.lat, restorePoint.lng)) {
+  // Preserve valid in-domain (or empty) point selection when only the map viewport
+  // was panned outside the ICON-CH domain; only reset selection when the selected point
+  // itself is outside the domain (or no selection context was supplied).
+  const currentPoint = options?.currentPoint;
+  const shouldResetSelection =
+    options === undefined
+      ? true
+      : Boolean(options.pointOutsideDomain) ||
+        (currentPoint !== undefined &&
+          currentPoint !== null &&
+          !isInsideDomain(currentPoint.lat, currentPoint.lng));
+
+  if (!shouldResetSelection) {
+    return;
+  }
+
+  const restorePoint = options?.restorePoint ?? null;
+  const canRestorePoint =
+    restorePoint !== null &&
+    isInsideDomain(restorePoint.lat, restorePoint.lng) &&
+    !(
+      Boolean(options?.pointOutsideDomain) &&
+      currentPoint !== undefined &&
+      currentPoint !== null &&
+      isSamePointTarget(restorePoint, currentPoint)
+    );
+
+  if (canRestorePoint) {
     if (restorePoint.kind === 'airfield') {
       actions.selectAirfield(restorePoint.id);
     } else {
