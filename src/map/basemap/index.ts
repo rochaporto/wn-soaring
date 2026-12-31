@@ -32,7 +32,6 @@ export {
 export {
   computeViewportMetrics,
   latLngToViewportPx,
-  validateViewportState,
   viewportPxToLatLng,
   type ViewportMetrics,
 } from './viewport';

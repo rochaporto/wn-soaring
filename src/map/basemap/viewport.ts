@@ -33,7 +33,7 @@ export interface ViewportMetrics {
   readonly domainHeight: number;
 }
 
-export function validateViewportState(viewport: ViewportState): void {
+function validateViewportState(viewport: ViewportState): void {
   if (
     !Number.isFinite(viewport.width) ||
     !Number.isFinite(viewport.height) ||
