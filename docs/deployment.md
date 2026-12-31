@@ -61,7 +61,7 @@ This repository ships a least-privilege GitHub Actions workflow at `.github/work
 
 What `.github/workflows/pages.yml` does:
 
-- Runs with least-privilege permissions (`contents: read`, `pages: write`, `id-token: write`) and `concurrency: { group: pages, cancel-in-progress: false }`.
+- Runs with job-scoped least-privilege permissions (top-level `contents: read`; read-only `build` job with `contents: read`, `pages: read`, and `persist-credentials: false`; `pages: write` and `id-token: write` scoped strictly to the `deploy` job) and `concurrency: { group: pages, cancel-in-progress: false }`.
 - Installs dependencies cleanly with `actions/setup-node@v4` (`node-version: '22'`, `cache: 'npm'`) and `npm ci`.
 - Injects `VITE_BASE_PATH="/${{ github.event.repository.name }}/"` (producing `/wn-soaring/` for `rochaporto/wn-soaring`) during `npm run build` so all asset URLs resolve under the project Pages subpath.
 - Uploads `dist` via `actions/upload-pages-artifact@v3` and deploys via `actions/deploy-pages@v4`.

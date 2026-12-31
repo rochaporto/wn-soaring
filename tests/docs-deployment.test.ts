@@ -209,11 +209,26 @@ describe('.github/workflows/pages.yml', () => {
     expect(workflow).toMatch(/^\s*group\s*:\s*['"]?pages['"]?\s*$/m);
     expect(workflow).toMatch(/^\s*cancel-in-progress\s*:\s*false\s*$/m);
 
-    // Least-privilege top-level permissions
+    // Least-privilege job-scoped permissions: read-only at top-level and build job,
+    // write/OIDC permissions strictly scoped to the deploy job.
     expect(workflow).toMatch(/^permissions\s*:/m);
     expect(workflow).toMatch(/^\s*contents\s*:\s*read\s*$/m);
     expect(workflow).toMatch(/^\s*pages\s*:\s*write\s*$/m);
     expect(workflow).toMatch(/^\s*id-token\s*:\s*write\s*$/m);
+
+    const [beforeJobs, jobsSection = ''] = workflow.split(/^jobs\s*:/m);
+    expect(beforeJobs).not.toMatch(/\bpages\s*:\s*write\b/);
+    expect(beforeJobs).not.toMatch(/\bid-token\s*:\s*write\b/);
+
+    const [buildJobSection, deployJobSection = ''] = jobsSection.split(/^  deploy\s*:/m);
+    expect(buildJobSection).toMatch(/^\s*contents\s*:\s*read\s*$/m);
+    expect(buildJobSection).toMatch(/^\s*pages\s*:\s*read\s*$/m);
+    expect(buildJobSection).not.toMatch(/\bpages\s*:\s*write\b/);
+    expect(buildJobSection).not.toMatch(/\bid-token\s*:\s*write\b/);
+    expect(buildJobSection).toMatch(/^\s*persist-credentials\s*:\s*false\s*$/m);
+
+    expect(deployJobSection).toMatch(/^\s*pages\s*:\s*write\s*$/m);
+    expect(deployJobSection).toMatch(/^\s*id-token\s*:\s*write\s*$/m);
 
     // Build job steps
     expect(workflow).toMatch(/uses\s*:\s*actions\/checkout@v4/);
