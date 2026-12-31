@@ -608,4 +608,59 @@ describe('SkewTSvg & skewtViewSpec — rendering, units, themes, wind barbs & a1
       expect(src, `${file} must not import from state/`).not.toMatch(/from\s+['"][^'"]*\/state(?:\/|['"])/);
     }
   });
+
+  it('renders fluid SVG with preserveAspectRatio="xMidYMid meet" and zero legacy 320px/260px height caps across side and bottom docks', () => {
+    const { container, rerender } = render(<SkewTSvg {...makeViewProps({ dockMode: 'side' })} />);
+    const sideSvg = container.querySelector('svg[data-skewt-svg="true"]') as SVGSVGElement;
+    expect(sideSvg.getAttribute('class')).toContain('skewt-svg');
+    expect(sideSvg.getAttribute('viewBox')).toBe('0 0 388 286');
+    expect(sideSvg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+    expect(sideSvg.getAttribute('style')).toBeNull();
+
+    rerender(<SkewTSvg {...makeViewProps({ dockMode: 'bottom', theme: 'dark' })} />);
+    const bottomSvg = container.querySelector('svg[data-skewt-svg="true"]') as SVGSVGElement;
+    expect(bottomSvg.getAttribute('class')).toContain('skewt-svg');
+    expect(bottomSvg.getAttribute('viewBox')).toBe('0 0 388 286');
+    expect(bottomSvg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+    expect(bottomSvg.getAttribute('style')).toBeNull();
+  });
+
+  it('imports skewt.css and enforces fluid Side-dock aspect ratio, Bottom-dock height-bounded flex scaling, and zero legacy height caps', () => {
+    const proc = (globalThis as { process?: NodeProcessLike }).process;
+    const fs = proc?.getBuiltinModule('node:fs') as NodeFsLike | undefined;
+    const path = proc?.getBuiltinModule('node:path') as NodePathLike | undefined;
+    expect(proc && fs && path).toBeTruthy();
+
+    const tsx = fs!.readFileSync(path!.resolve(proc!.cwd(), 'src/inspector/skewt/SkewTSvg.tsx'), 'utf8');
+    expect(tsx).toMatch(/import\s+['"]\.\/skewt\.css['"]/);
+    expect(tsx).not.toMatch(/maxHeight:\s*dockMode|['"]320px['"]|['"]260px['"]/);
+
+    const css = fs!.readFileSync(path!.resolve(proc!.cwd(), 'src/inspector/skewt/skewt.css'), 'utf8');
+
+    // Zero legacy hardcoded height caps (320px, 260px, 198px)
+    expect(css).not.toMatch(/\b(?:max-)?height:\s*(?:320|260|198)px\b/);
+
+    // Fluid Side-dock SVG scaling matching live viewBox (388 / 286)
+    expect(css).toMatch(
+      /\.skewt-svg\s*\{[^}]*width:\s*100%;[^}]*height:\s*auto;[^}]*aspect-ratio:\s*388\s*\/\s*286;[^}]*max-height:\s*min\(72vh,\s*680px\);[^}]*display:\s*block;/s,
+    );
+
+    // Bottom-dock flex-fill container and height-bounded SVG rules keyed on .inspector-dock[data-dock="bottom"]
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;/s,
+    );
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-svg[^{]*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+    );
+
+    // Pane-scoped unnamed container query for Skew-T KPIs (never targeting named inspector-dock)
+    const kpiRuleMatch = css.match(/\.skewt-kpis\s*\{([^}]*)\}/);
+    expect(kpiRuleMatch).not.toBeNull();
+    expect(kpiRuleMatch![1]).toMatch(/grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(kpiRuleMatch![1]).not.toMatch(/container-type/);
+    expect(css).not.toMatch(/@container\s+inspector-dock/);
+    expect(css).toMatch(
+      /@container\s*\(\s*min-width:\s*580px\s*\)\s*\{\s*\.skewt-kpis\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/s,
+    );
+  });
 });
