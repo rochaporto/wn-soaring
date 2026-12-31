@@ -108,7 +108,7 @@
 /* Height-bounded Bottom-dock flex-fill scaling (zero vertical overflow, zero clipped labels) */
 .inspector-dock[data-dock="bottom"] .skewt-view,
 .skewt-view[data-dock="bottom"] {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   height: 100%;
   gap: 6px;
@@ -117,7 +117,7 @@
 .inspector-dock[data-dock="bottom"] .skewt-chart-card,
 .skewt-view[data-dock="bottom"] .skewt-chart-card {
   flex: 1 1 0;
-  min-height: min-content;
+  min-height: 0;
   padding: 6px 8px;
   gap: 4px;
 }
@@ -125,7 +125,7 @@
 .inspector-dock[data-dock="bottom"] .skewt-svg,
 .skewt-view[data-dock="bottom"] .skewt-svg {
   flex: 1 1 0;
-  min-height: 135px;
+  min-height: 0;
   width: 100%;
   height: 100%;
   max-height: 100%;

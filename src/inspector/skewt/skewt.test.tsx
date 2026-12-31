@@ -647,11 +647,15 @@ describe('SkewTSvg & skewtViewSpec — rendering, units, themes, wind barbs & a1
 
     // Bottom-dock flex-fill container and height-bounded SVG rules keyed on .inspector-dock[data-dock="bottom"]
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-view[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
     );
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-svg[^{]*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
     );
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-svg[^{]*\{[^}]*min-height:\s*0;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+    );
+    expect(css).not.toMatch(/min-height:\s*(?:min-content|135px)\b/);
 
     // Pane-scoped unnamed container query for Skew-T KPIs (never targeting named inspector-dock)
     const kpiRuleMatch = css.match(/\.skewt-kpis\s*\{([^}]*)\}/);

@@ -331,11 +331,15 @@ describe('meteogramViewSpec & MeteogramSvg', () => {
 
     // Bottom-dock flex-fill container and height-bounded SVG rules keyed on .inspector-dock[data-dock="bottom"]
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-view[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
     );
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-svg[^{]*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
     );
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-svg[^{]*\{[^}]*min-height:\s*0;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+    );
+    expect(css).not.toMatch(/min-height:\s*(?:min-content|120px)\b/);
 
     // Default 2-column KPI grid without container-type on .meteogram-kpis itself
     const kpiRuleMatch = css.match(/\.meteogram-kpis\s*\{([^}]*)\}/);
