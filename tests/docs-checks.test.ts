@@ -332,7 +332,17 @@ describe('extractEnvFlagsFromSources and checkEnvFlagParity', () => {
     ];
 
     const flags = extractEnvFlagsFromSources(sources);
-    expect(flags).toEqual(['ENABLE_GMAPS_BASEMAP', 'ENABLE_LIVE_TILES', 'VITE_DATA_PROVIDER']);
+    expect(flags).toEqual([...new Set(flags)].sort());
+    expect(flags).toEqual(
+      expect.arrayContaining([
+        'ENABLE_GMAPS_BASEMAP',
+        'ENABLE_LIVE_TILES',
+        'VITE_BASE_PATH',
+        'VITE_DATA_PROVIDER',
+      ]),
+    );
+    expect(flags).not.toContain('VITE_');
+    expect(flags).not.toContain('ENABLE_');
   });
 
   it('detects newly added flags like VITE_BASE_PATH and verifies whole-identifier parity in docs', () => {
@@ -355,10 +365,34 @@ describe('extractEnvFlagsFromSources and checkEnvFlagParity', () => {
 });
 
 describe('extractPackageScripts and checkScriptParity', () => {
-  it('extracts sorted scripts from live package.json and rejects malformed manifests', () => {
+  it('extracts sorted scripts from synthetic and live package.json and rejects malformed manifests', () => {
+    const syntheticPkg = JSON.stringify({
+      scripts: {
+        'test:e2e': 'playwright test',
+        dev: 'vite',
+        build: 'vite build',
+        preview: 'vite preview',
+        test: 'vitest run',
+        typecheck: 'tsc --noEmit',
+      },
+    });
+    expect(extractPackageScripts(syntheticPkg)).toEqual([
+      'build',
+      'dev',
+      'preview',
+      'test',
+      'test:e2e',
+      'typecheck',
+    ]);
+
     const repoRoot = proc.cwd();
     const pkgJson = fs.readFileSync(path.resolve(repoRoot, 'package.json'), 'utf8');
-    expect(extractPackageScripts(pkgJson)).toEqual(['build', 'dev', 'test', 'test:e2e', 'typecheck']);
+    const expectedLive = Object.keys((JSON.parse(pkgJson) as { scripts: Record<string, string> }).scripts).sort();
+    const liveScripts = extractPackageScripts(pkgJson);
+    expect(liveScripts).toEqual(expectedLive);
+    expect(liveScripts).toEqual(
+      expect.arrayContaining(['build', 'dev', 'preview', 'test', 'test:e2e', 'typecheck']),
+    );
 
     expect(() => extractPackageScripts('{bad json')).toThrow();
     expect(() => extractPackageScripts('{"scripts": ["dev"]}')).toThrow(/scripts/);
