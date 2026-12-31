@@ -22,6 +22,7 @@ export interface ViewportMetrics {
   readonly width: number;
   readonly height: number;
   readonly zoom: number;
+  readonly minZoom: number;
   readonly zoomScale: number;
   readonly tilePx: number;
   readonly minCoverTilePx: number;
@@ -98,9 +99,6 @@ export function computeViewportMetrics(
     );
   }
 
-  const zoom = clampZoom(viewport.zoom);
-  const zoomScale = 2 ** (zoom - DOMAIN_TILE_Z);
-
   const mosaicMinX = lonToTileX(bounds.west, DOMAIN_TILE_Z);
   const mosaicMaxX = lonToTileX(bounds.east, DOMAIN_TILE_Z);
   const mosaicMinY = latToTileY(bounds.north, DOMAIN_TILE_Z);
@@ -110,9 +108,14 @@ export function computeViewportMetrics(
   const mosaicTilesY = mosaicMaxY - mosaicMinY;
 
   // Standard 256px Web Mercator tile scale with minimum cover-scale clamping (zero blank voids).
+  // Elevate effective minZoom & zoom to the cover scale so the first zoom-in step scales immediately.
   const minCoverTilePx = Math.max(viewport.width / mosaicTilesX, viewport.height / mosaicTilesY) * COVER_EPSILON;
-  const requestedTilePx = BASE_TILE_PX * zoomScale;
+  const coverZoom = DOMAIN_TILE_Z + Math.log2(minCoverTilePx / BASE_TILE_PX);
+  const minZoom = Math.min(MAX_MAP_ZOOM, Math.max(MIN_MAP_ZOOM, coverZoom));
+  const zoom = Math.min(MAX_MAP_ZOOM, Math.max(minZoom, clampZoom(viewport.zoom)));
+  const requestedTilePx = BASE_TILE_PX * 2 ** (zoom - DOMAIN_TILE_Z);
   const tilePx = Math.max(minCoverTilePx, requestedTilePx);
+  const zoomScale = tilePx / BASE_TILE_PX;
 
   const halfTileW = (viewport.width * 0.5) / tilePx;
   const halfTileH = (viewport.height * 0.5) / tilePx;
@@ -137,6 +140,7 @@ export function computeViewportMetrics(
     width: viewport.width,
     height: viewport.height,
     zoom,
+    minZoom,
     zoomScale,
     tilePx,
     minCoverTilePx,

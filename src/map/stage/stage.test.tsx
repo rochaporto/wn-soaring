@@ -652,4 +652,72 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     expect(screen.queryByTestId('sample-mode-badge')).toBeNull();
     expect(screen.getByTestId('basemap-tiles-layer').querySelectorAll('img').length).toBeGreaterThan(0);
   });
+
+  it('disables zoom-out at effective cover minimum on wide stages and zooms immediately on first + click', async () => {
+    const { getStore, fakeBase } = renderStage({ width: 1656, height: 1028 });
+
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    const pill = screen.getByTestId('zoom-level-pill');
+    const initialZoom = Number.parseFloat((pill.textContent ?? '').slice(1));
+    expect(initialZoom).toBeGreaterThan(7.0);
+
+    const zoomOutBtn = screen.getByRole('button', { name: 'Zoom out' }) as HTMLButtonElement;
+    expect(zoomOutBtn.disabled).toBe(true);
+
+    const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' }) as HTMLButtonElement;
+    expect(zoomInBtn.disabled).toBe(false);
+
+    fakeBase.renderSpy.mockClear();
+    fireEvent.click(zoomInBtn);
+
+    const nextZoom = Number.parseFloat((pill.textContent ?? '').slice(1));
+    expect(nextZoom).toBeGreaterThan(initialZoom);
+    expect(zoomOutBtn.disabled).toBe(false);
+
+    // Basemap received the increased zoom immediately so rendered tile scale grew on first click
+    const lastRenderCall = fakeBase.renderSpy.mock.calls.at(-1);
+    expect(lastRenderCall).toBeDefined();
+    const renderedViewport = lastRenderCall![1] as ViewportState;
+    expect(renderedViewport.zoom).toBeGreaterThan(initialZoom + 0.35);
+  });
+
+  it('attaches non-passive wheel listener on interaction surface, calls preventDefault, and removes it on unmount', async () => {
+    const addSpy = vi.spyOn(HTMLDivElement.prototype, 'addEventListener');
+    const removeSpy = vi.spyOn(HTMLDivElement.prototype, 'removeEventListener');
+
+    const { getStore, unmount } = renderStage({ width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    const surface = screen.getByTestId('map-interaction-surface');
+    const wheelAddCall = addSpy.mock.calls.find(
+      ([type, , options]) =>
+        type === 'wheel' &&
+        typeof options === 'object' &&
+        options !== null &&
+        (options as AddEventListenerOptions).passive === false,
+    );
+    expect(wheelAddCall).toBeDefined();
+
+    const wheelEvt = new WheelEvent('wheel', {
+      deltaY: -200,
+      clientX: 480,
+      clientY: 320,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      surface.dispatchEvent(wheelEvt);
+    });
+    expect(wheelEvt.defaultPrevented).toBe(true);
+    expect(getStore().state.zoom).toBeGreaterThan(7.0);
+
+    const registeredHandler = wheelAddCall![1];
+    unmount();
+    expect(removeSpy).toHaveBeenCalledWith('wheel', registeredHandler);
+  });
 });

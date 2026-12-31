@@ -3,6 +3,7 @@ import type { HudLayout } from './hudLayout';
 
 export interface MapZoomControlsProps {
   readonly zoom: number;
+  readonly minZoom?: number;
   readonly layout: HudLayout;
   readonly onZoomIn: () => void;
   readonly onZoomOut: () => void;
@@ -11,13 +12,14 @@ export interface MapZoomControlsProps {
 
 export function MapZoomControls({
   zoom,
+  minZoom = MIN_MAP_ZOOM,
   layout,
   onZoomIn,
   onZoomOut,
   onResetView,
 }: MapZoomControlsProps) {
   const atMax = zoom >= MAX_MAP_ZOOM - 0.001;
-  const atMin = zoom <= MIN_MAP_ZOOM + 0.001;
+  const atMin = zoom <= minZoom + 0.001;
 
   return (
     <div

@@ -6,7 +6,6 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import type { BasemapProvider, BasemapStyle, ViewportState } from '../../contracts/basemap';
 import {
@@ -92,6 +91,7 @@ export function IsoContourMapStage({
   const { state, actions } = useForecastStore();
 
   const stageRef = useRef<HTMLElement | null>(null);
+  const interactionSurfaceRef = useRef<HTMLDivElement | null>(null);
   const basemapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<IsoContourRenderer | null>(null);
@@ -319,8 +319,11 @@ export function IsoContourMapStage({
     };
   }, []);
 
-  const handleWheel = useCallback(
-    (e: ReactWheelEvent<HTMLDivElement>) => {
+  useEffect(() => {
+    const el = interactionSurfaceRef.current;
+    if (!el) return undefined;
+
+    const handleNativeWheel = (e: WheelEvent) => {
       if (e.deltaY === 0) return;
       e.preventDefault();
       const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
@@ -329,9 +332,13 @@ export function IsoContourMapStage({
       const m = metricsRef.current;
       const next = zoomViewportAtCursor(toViewportState(m), m.zoom + deltaZ, x, y, m.bounds);
       commitInteractiveViewport(next);
-    },
-    [commitInteractiveViewport, getLocalPointerCoords],
-  );
+    };
+
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleNativeWheel);
+    };
+  }, [commitInteractiveViewport, getLocalPointerCoords]);
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -567,9 +574,9 @@ export function IsoContourMapStage({
 
       {/* Layer 4: Pointer interaction surface (wheel zoom, drag pan, hover, click-to-inspect) */}
       <div
+        ref={interactionSurfaceRef}
         className={`wf2-interaction-surface${isDragging ? ' wf2-interaction-surface--dragging' : ''}`}
         data-testid="map-interaction-surface"
-        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishPointer(e, false)}
@@ -732,6 +739,7 @@ export function IsoContourMapStage({
 
       <MapZoomControls
         zoom={metrics.zoom}
+        minZoom={metrics.minZoom}
         layout={hudLayout}
         onZoomIn={() => handleZoomStep(ZOOM_BUTTON_STEP)}
         onZoomOut={() => handleZoomStep(-ZOOM_BUTTON_STEP)}

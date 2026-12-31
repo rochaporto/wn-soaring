@@ -276,6 +276,34 @@ describe('viewportMath — cover-scale clamping, mosaic-edge pan clamping, and z
     });
   });
 
+  it('elevates effective zoom and minZoom to cover scale when minCoverTilePx > 256 so first zoom-in step immediately scales the map', () => {
+    for (const { width, height } of [
+      { width: 1656, height: 1028 },
+      { width: 3440, height: 1440 },
+    ]) {
+      const initial: ViewportState = {
+        centerLat: DOMAIN_CENTER.lat,
+        centerLng: DOMAIN_CENTER.lng,
+        zoom: 7.0,
+        width,
+        height,
+      };
+      const before = computeViewportMetrics(initial);
+      const expectedCoverZoom = Math.min(MAX_MAP_ZOOM, 7 + Math.log2(before.minCoverTilePx / 256));
+
+      expect(before.minZoom).toBeCloseTo(expectedCoverZoom, 6);
+      expect(before.zoom).toBeCloseTo(expectedCoverZoom, 6);
+      expect(before.zoom).toBeGreaterThan(7.0);
+      expect(before.zoomScale).toBeCloseTo(before.tilePx / 256, 6);
+
+      // Stepping +0.5 from effective zoom must immediately increase tilePx (map moves on first click/wheel)
+      const after = zoomViewportAtCursor(toViewportState(before), before.zoom + 0.5, width * 0.5, height * 0.5);
+      expect(after.zoom).toBeCloseTo(Math.min(MAX_MAP_ZOOM, before.zoom + 0.5), 6);
+      expect(after.tilePx).toBeGreaterThan(before.tilePx * 1.35);
+      expect(after.zoomScale).toBeCloseTo(after.tilePx / 256, 6);
+    }
+  });
+
   it('rejects invalid viewport dimensions or non-finite coordinates', () => {
     expect(() =>
       computeViewportMetrics({
