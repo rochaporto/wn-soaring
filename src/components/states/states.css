@@ -1,0 +1,346 @@
+/* UI State Overlays, Orthogonal Runtime Banners & Dev Scenario Harness
+ * Strictly backed by design tokens from src/styles/tokens.css for Light & Dark WCAG AA parity.
+ */
+
+/* Orthogonal Non-Blocking Runtime Banners */
+.wf2-banner-stack {
+  position: relative;
+  z-index: var(--z-banner);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  pointer-events: none;
+}
+
+.wf2-status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 7px var(--space-4);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  pointer-events: auto;
+  flex-wrap: wrap;
+}
+
+.wf2-status-banner--stale {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border-bottom: 1px solid var(--warn-border);
+  font-weight: 600;
+}
+
+.wf2-status-banner--outside-domain {
+  background: var(--surface-elevated);
+  color: var(--fg-primary);
+  border-bottom: 1px solid var(--border-default);
+  box-shadow: var(--shadow-sm);
+}
+
+.wf2-banner-copy {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.wf2-banner-title {
+  font-weight: 700;
+}
+
+.wf2-banner-detail {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+
+/* State Overlays (Empty, Loading, Error, RBAC) */
+.wf2-state-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-banner);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+}
+
+.wf2-state-overlay--nonblocking {
+  z-index: var(--z-map-controls);
+  pointer-events: none;
+}
+
+.wf2-state-overlay--loading,
+.wf2-state-overlay--error {
+  background: var(--bg-scrim);
+  backdrop-filter: blur(2px);
+}
+
+.wf2-state-overlay--rbac {
+  background: var(--bg-scrim-strong);
+  backdrop-filter: blur(4px);
+}
+
+.wf2-state-card {
+  background: var(--surface-card);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  padding: var(--space-5) var(--space-6);
+  max-width: 420px;
+  width: 100%;
+  box-shadow: var(--shadow-md);
+  text-align: center;
+  pointer-events: auto;
+}
+
+.wf2-state-card--empty {
+  max-width: 360px;
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+}
+
+.wf2-state-card--error {
+  border-color: var(--danger-border);
+}
+
+.wf2-state-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin-bottom: var(--space-2);
+}
+
+.wf2-state-badge--danger {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  border: 1px solid var(--danger-border);
+}
+
+.wf2-state-badge--accent {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  border: 1px solid var(--border-accent);
+}
+
+.wf2-state-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.wf2-state-title--compact {
+  display: block;
+  margin: 0 0 3px;
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.wf2-state-text {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.wf2-state-text--tight {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.wf2-state-guidance {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+.wf2-state-feedback {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--fg-primary);
+  font-size: var(--text-xs);
+}
+
+.wf2-state-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Loading Shimmer Bars */
+.wf2-shimmer-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.wf2-shimmer-line {
+  height: 12px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--surface-subtle) 25%,
+    var(--surface-hover) 50%,
+    var(--surface-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: wf2ShimmerMove 1.2s infinite linear;
+}
+
+@keyframes wf2ShimmerMove {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Shared Action Buttons */
+.wf2-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-min-height);
+  padding: 5px var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.wf2-btn--primary {
+  background: var(--accent-primary);
+  color: var(--accent-fg);
+  border: 1px solid var(--accent-primary);
+}
+
+.wf2-btn--primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.wf2-btn--secondary {
+  background: var(--surface-card);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-default);
+}
+
+.wf2-btn--secondary:hover {
+  background: var(--surface-hover);
+}
+
+/* Offline DevScenarioHarness Bar (CUI-3.1) */
+.wf2-harness-bar {
+  position: relative;
+  z-index: var(--z-harness);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px var(--space-4);
+  background: var(--bg-harness);
+  color: var(--fg-harness);
+  border-bottom: 1px solid var(--border-strong);
+  font-size: var(--text-xs);
+  flex-wrap: wrap;
+}
+
+.wf2-harness-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.wf2-harness-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.wf2-harness-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wf2-harness-label {
+  font-weight: 700;
+  color: var(--fg-harness-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+
+.wf2-harness-query {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-harness-muted);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+}
+
+.wf2-harness-pill {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--fg-harness);
+  padding: 4px 9px;
+  min-height: 26px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.wf2-harness-pill:hover {
+  background: rgba(248, 250, 252, 0.12);
+}
+
+.wf2-harness-pill[aria-pressed='true'] {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.wf2-harness-pill--warn[aria-pressed='true'] {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-fg);
+}
+
+@media (max-width: 720px) {
+  .wf2-harness-bar {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .wf2-status-banner {
+    padding: var(--space-2) var(--space-3);
+  }
+}
