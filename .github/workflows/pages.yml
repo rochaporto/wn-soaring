@@ -7,11 +7,6 @@ on:
 
 permissions:
   contents: read
-<<<<<<< HEAD
-=======
-  pages: write
-  id-token: write
->>>>>>> 3d485ac (add github workflow for pages)
 
 concurrency:
   group: pages
@@ -20,7 +15,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-<<<<<<< HEAD
     permissions:
       contents: read
       pages: read
@@ -46,47 +40,25 @@ jobs:
       - name: Build static bundle
         env:
           VITE_BASE_PATH: "/${{ github.event.repository.name }}/"
+          ENABLE_LIVE_TILES: 'true'
+          ENABLE_GMAPS_BASEMAP: 'false'
         run: npm run build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
-=======
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/configure-pages@v5
-      - run: npm ci
-      - name: Build static bundle (OSM live tiles enabled)
-        env:
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/
-          ENABLE_LIVE_TILES: 'true'
-          ENABLE_GMAPS_BASEMAP: 'false'
-        run: npm run build
-      - uses: actions/upload-pages-artifact@v3
->>>>>>> 3d485ac (add github workflow for pages)
         with:
           path: dist
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
-<<<<<<< HEAD
     permissions:
       pages: write
       id-token: write
-=======
->>>>>>> 3d485ac (add github workflow for pages)
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-<<<<<<< HEAD
       - name: Deploy to GitHub Pages
         id: deployment
-=======
-      - id: deployment
->>>>>>> 3d485ac (add github workflow for pages)
         uses: actions/deploy-pages@v4
