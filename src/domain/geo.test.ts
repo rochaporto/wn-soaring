@@ -39,13 +39,13 @@ describe('canonical airfields and EPSG:3857 z=7 domain', () => {
     expect(getAirfieldById('UNKNOWN')).toBeUndefined();
   });
 
-  it('computes exact z=7 tile bounds 65..69 x 43..46 and round-trips projections', () => {
+  it('computes exact z=7 inclusive tile bounds 65..69 x 43..46 (outer edges 65..70 x 43..47) and round-trips projections', () => {
     expect(DOMAIN_TILE_Z).toBe(7);
     expect(DOMAIN_TILE_BOUNDS).toEqual({ minX: 65, maxX: 69, minY: 43, maxY: 46 });
     expect(lonToTileX(DOMAIN_BOUNDS.west, 7)).toBeCloseTo(65, 10);
-    expect(lonToTileX(DOMAIN_BOUNDS.east, 7)).toBeCloseTo(69, 10);
+    expect(lonToTileX(DOMAIN_BOUNDS.east, 7)).toBeCloseTo(70, 10);
     expect(latToTileY(DOMAIN_BOUNDS.north, 7)).toBeCloseTo(43, 10);
-    expect(latToTileY(DOMAIN_BOUNDS.south, 7)).toBeCloseTo(46, 10);
+    expect(latToTileY(DOMAIN_BOUNDS.south, 7)).toBeCloseTo(47, 10);
 
     expect(tileXToLon(lonToTileX(9.88, 7), 7)).toBeCloseTo(9.88, 10);
     expect(tileYToLat(latToTileY(46.53, 7), 7)).toBeCloseTo(46.53, 10);
@@ -54,6 +54,17 @@ describe('canonical airfields and EPSG:3857 z=7 domain', () => {
     const back = mercatorToLatLng(m.x, m.y);
     expect(back.lat).toBeCloseTo(46.53, 8);
     expect(back.lng).toBeCloseTo(9.88, 8);
+  });
+
+  it('includes points inside boundary tiles x=69 and y=46 in domain and grid mapping', () => {
+    // Tile x=69 spans 14.0625..16.8750°E; tile y=46 spans 43.0689..45.0890°N
+    expect(isInsideDomain(44.0, 15.5)).toBe(true);
+    expect(latLngToGridCell(44.0, 15.5, 128, 96)).not.toBeNull();
+    expect(isInsideDomain(44.0, 10.0)).toBe(true);
+    expect(isInsideDomain(47.0, 15.5)).toBe(true);
+    // Just outside tile x=69 (east of edge 70 = 16.875°E) or south of y=46 (south of edge 47 = 43.0689°N)
+    expect(isInsideDomain(44.0, 17.0)).toBe(false);
+    expect(isInsideDomain(43.0, 10.0)).toBe(false);
   });
 
   it('checks domain inclusion at boundaries and rejects out-of-domain or NaN coords', () => {

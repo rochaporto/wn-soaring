@@ -42,9 +42,9 @@ export function tileYToLat(y: number, z = DOMAIN_TILE_Z): number {
 
 export const DOMAIN_BOUNDS: GeoBounds = {
   west: tileXToLon(DOMAIN_TILE_BOUNDS.minX, DOMAIN_TILE_Z),
-  east: tileXToLon(DOMAIN_TILE_BOUNDS.maxX, DOMAIN_TILE_Z),
+  east: tileXToLon(DOMAIN_TILE_BOUNDS.maxX + 1, DOMAIN_TILE_Z),
   north: tileYToLat(DOMAIN_TILE_BOUNDS.minY, DOMAIN_TILE_Z),
-  south: tileYToLat(DOMAIN_TILE_BOUNDS.maxY, DOMAIN_TILE_Z),
+  south: tileYToLat(DOMAIN_TILE_BOUNDS.maxY + 1, DOMAIN_TILE_Z),
 };
 
 export function latLngToMercator(lat: number, lng: number): { x: number; y: number } {
