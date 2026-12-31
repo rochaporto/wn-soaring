@@ -376,6 +376,7 @@ export function InspectorDock({ registry, onExport, className }: InspectorDockPr
             className="inspector-dock__more-pop"
             role="dialog"
             aria-label="Upcoming pluggable displays"
+            data-placement={inspectorDock === 'bottom' ? 'top' : 'bottom'}
           >
             <div className="inspector-dock__more-title">Extensible display slots</div>
             <div className="inspector-dock__more-hint">

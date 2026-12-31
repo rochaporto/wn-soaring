@@ -356,9 +356,18 @@ describe('InspectorViewRegistry decoupling', () => {
       );
     }
 
-    // Verify dock CSS keeps Inspector in-flow (zero map overlay overlap) and switches Split to 2-column grid in Bottom mode.
+    // Verify dock CSS keeps Inspector in-flow (zero map overlay overlap), does not clip upward popovers,
+    // and switches Split to 2-column grid in Bottom mode.
     const dockCss = readRepoFile('src/inspector/dock/inspectorDock.css');
     expect(dockCss).toMatch(/\.inspector-dock\s*\{[^}]*position:\s*relative;/s);
+    expect(dockCss).toMatch(/\.inspector-dock\s*\{[^}]*overflow:\s*visible;/s);
+    expect(dockCss).not.toMatch(/\.inspector-dock\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(dockCss).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__more-pop\s*\{[^}]*top:\s*auto;[^}]*bottom:\s*calc\(100%\s*\+\s*4px\);/s,
+    );
+    expect(dockCss).toMatch(
+      /\.inspector-dock__more-pop\s*\{[^}]*max-height:[^;]+;[^}]*overflow-y:\s*auto;/s,
+    );
     expect(dockCss).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
   });
 });
@@ -487,18 +496,30 @@ describe('InspectorDock & TopTherm MeteogramSvg', () => {
     expect(screen.getByTestId('kpi-hcrit-msl').textContent).toContain('MSL');
     expect(screen.getByTestId('kpi-hcrit-agl').textContent).toContain('AGL');
 
-    // Toggle back to Side dock.
-    fireEvent.click(screen.getByRole('button', { name: 'Side' }));
-    expect(dock.getAttribute('data-dock')).toBe('side');
-    expect(splitContainer.getAttribute('data-layout')).toBe('stacked');
-
-    // Open + More extensible Iter 2/3 placeholder drawer.
+    // Open + More popover in Bottom dock mode -> anchors upward (data-placement="top") with all 4 Iter 2/3 slots.
     const moreBtn = screen.getByRole('button', { name: /\+ More/i });
     expect(moreBtn.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(moreBtn);
     expect(moreBtn.getAttribute('aria-expanded')).toBe('true');
 
+    const bottomMoreDrawer = screen.getByRole('dialog', { name: /upcoming pluggable displays/i });
+    expect(bottomMoreDrawer.getAttribute('data-placement')).toBe('top');
+    expect(within(bottomMoreDrawer).getByText('Ensemble Plumes')).toBeTruthy();
+    expect(within(bottomMoreDrawer).getByText('Route Cross-Section')).toBeTruthy();
+    expect(within(bottomMoreDrawer).getByText('Wind Hodograph')).toBeTruthy();
+    expect(within(bottomMoreDrawer).getByText('Airspace Brief')).toBeTruthy();
+
+    // Toggle back to Side dock (closes popover cleanly), then open + More downward (data-placement="bottom").
+    fireEvent.click(screen.getByRole('button', { name: 'Side' }));
+    expect(dock.getAttribute('data-dock')).toBe('side');
+    expect(splitContainer.getAttribute('data-layout')).toBe('stacked');
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(moreBtn);
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('true');
+
     const moreDrawer = screen.getByRole('dialog', { name: /upcoming pluggable displays/i });
+    expect(moreDrawer.getAttribute('data-placement')).toBe('bottom');
     expect(within(moreDrawer).getByText('Ensemble Plumes')).toBeTruthy();
     expect(within(moreDrawer).getByText('Route Cross-Section')).toBeTruthy();
     expect(within(moreDrawer).getByText('Wind Hodograph')).toBeTruthy();

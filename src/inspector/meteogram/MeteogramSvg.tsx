@@ -516,7 +516,7 @@ export function MeteogramSvg({
         <svg
           className="meteogram-svg"
           viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-          role="img"
+          role="group"
           aria-label={`TopTherm diurnal meteogram from 08:00 to 19:00, active hour ${formatHourClock(kpis.activeHour)}, thermal top ${kpis.hcritPairFormatted}, climb rate ${kpis.wstarFormatted}`}
           data-testid="meteogram-svg"
           data-active-hour={kpis.activeHour}

@@ -554,7 +554,9 @@ export function downloadTextFile(content: string, filename: string, mimeType: st
       anchor.parentNode.removeChild(anchor);
     }
     if (typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(objectUrl);
+      setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, 0);
     }
   }
 }

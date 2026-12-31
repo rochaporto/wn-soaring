@@ -390,38 +390,50 @@ describe('pointExport: deterministic JSON & CSV serialization', () => {
     expect(() => formatPointAnalysisJson(nonFinitePfd, '18m', 'metric')).toThrow(RangeError);
   });
 
-  it('triggers browser Blob download and always revokes the object URL in finally', () => {
-    const createObjectURL = vi.fn(() => 'blob:mock-export-url');
-    const revokeObjectURL = vi.fn();
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      writable: true,
-      value: createObjectURL,
-    });
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      writable: true,
-      value: revokeObjectURL,
-    });
+  it('triggers browser Blob download and defers object URL revocation via setTimeout(0) in finally', () => {
+    vi.useFakeTimers();
+    try {
+      const createObjectURL = vi.fn(() => 'blob:mock-export-url');
+      const revokeObjectURL = vi.fn();
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: createObjectURL,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: revokeObjectURL,
+      });
 
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    const analysis = makeSampleAnalysis();
-    const res = downloadPointAnalysis(analysis, '18m', 'metric', 'csv');
+      const analysis = makeSampleAnalysis();
+      const res = downloadPointAnalysis(analysis, '18m', 'metric', 'csv');
 
-    expect(res.triggered).toBe(true);
-    expect(res.filename).toBe('wn-soaring-LSZS-day0-18m.csv');
-    expect(res.mimeType).toBe('text/csv;charset=utf-8');
-    expect(res.content).toBe(formatPointAnalysisCsv(analysis, '18m', 'metric'));
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-export-url');
+      expect(res.triggered).toBe(true);
+      expect(res.filename).toBe('wn-soaring-LSZS-day0-18m.csv');
+      expect(res.mimeType).toBe('text/csv;charset=utf-8');
+      expect(res.content).toBe(formatPointAnalysisCsv(analysis, '18m', 'metric'));
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      // Not revoked synchronously so browser download stream can start reading the blob URL.
+      expect(revokeObjectURL).toHaveBeenCalledTimes(0);
 
-    // Verify revokeObjectURL still runs even if anchor.click throws.
-    clickSpy.mockImplementationOnce(() => {
-      throw new Error('click blocked');
-    });
-    expect(() => downloadTextFile('abc', 'test.txt', 'text/plain')).toThrow('click blocked');
-    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(0);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-export-url');
+
+      // Verify deferred revokeObjectURL still runs even if anchor.click throws.
+      clickSpy.mockImplementationOnce(() => {
+        throw new Error('click blocked');
+      });
+      expect(() => downloadTextFile('abc', 'test.txt', 'text/plain')).toThrow('click blocked');
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(0);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

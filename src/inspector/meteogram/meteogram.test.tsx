@@ -125,6 +125,7 @@ describe('meteogramViewSpec & MeteogramSvg', () => {
       expect(screen.getByTestId(`meteogram-hour-col-${hr}`)).toBeTruthy();
       expect(screen.getByTestId(`meteogram-wstar-bar-${hr}`)).toBeTruthy();
     }
+    expect(screen.getByTestId('meteogram-svg').getAttribute('role')).toBe('group');
     expect(screen.getByTestId('meteogram-hcrit-line')).toBeTruthy();
     expect(screen.getByTestId('meteogram-hsurf-band')).toBeTruthy();
 
