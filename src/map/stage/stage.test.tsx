@@ -805,4 +805,131 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     fireEvent.keyDown(stageEl, { key: '0', altKey: true });
     expect(pill.textContent).toBe('z7.5');
   });
+
+  it('keeps markers and vector layers synchronized via affine transform during multi-tick wheel zoom and clears on settle', async () => {
+    const { getStore } = renderStage({ settleDelayMs: 60, width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    // Enable domain outline so vector layer is mounted too
+    act(() => {
+      getStore().actions.setBasemapLayout({ showBoundary: true });
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const surface = screen.getByTestId('map-interaction-surface');
+    const markersLayer = screen.getByTestId('map-markers-layer');
+    const vectorLayer = screen.getByTestId('map-vector-layer');
+    const pill = screen.getByTestId('zoom-level-pill');
+
+    // Fire 3 rapid wheel ticks within settle window (first commits to store, ticks 2-3 coalesce)
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 520, clientY: 320 });
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 520, clientY: 320 });
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 520, clientY: 320 });
+
+    // Before settle, markers & vectors must already reflect the extra zoom via scale(...) transform
+    expect(markersLayer.style.transform).toMatch(/scale\(/);
+    expect(vectorLayer.style.transform).toMatch(/scale\(/);
+    const scaleMatch = markersLayer.style.transform.match(/scale\(([\d.]+)\)/);
+    expect(scaleMatch).not.toBeNull();
+    expect(Number.parseFloat(scaleMatch![1]!)).toBeGreaterThan(1.2);
+    expect(Number.parseFloat(pill.textContent!.slice(1))).toBeGreaterThan(8.0);
+
+    // After settle, store commits final zoom and imperative transform clears cleanly
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(getStore().state.zoom).toBeGreaterThan(8.0);
+    expect(markersLayer.style.transform).toBe('');
+    expect(vectorLayer.style.transform).toBe('');
+  });
+
+  it('treats external viewport changes before wheel settle as authoritative, cancelling stale settle and redrawing', async () => {
+    const { getStore, fakeBase } = renderStage({ settleDelayMs: 60, width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const surface = screen.getByTestId('map-interaction-surface');
+    const markersLayer = screen.getByTestId('map-markers-layer');
+    const pill = screen.getByTestId('zoom-level-pill');
+
+    // Wheel-zoom two rapid ticks (schedules 60 ms settle at ~z8.0)
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 480, clientY: 320 });
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 480, clientY: 320 });
+    expect(Number.parseFloat(pill.textContent!.slice(1))).toBeGreaterThan(7.8);
+
+    const rendersBeforeExternalReset = fakeBase.renderSpy.mock.calls.length;
+
+    // External viewport reset (e.g. App global '0' shortcut with focus outside stage) BEFORE settle
+    act(() => {
+      getStore().actions.setViewport({
+        zoom: 7.0,
+        centerLat: 46.75,
+        centerLng: 8.6,
+      });
+    });
+
+    // Immediately redraws at z7.0, clears overlay transform, and syncs zoom pill
+    expect(fakeBase.renderSpy.mock.calls.length).toBeGreaterThan(rendersBeforeExternalReset);
+    const lastRenderArgs = fakeBase.renderSpy.mock.calls[fakeBase.renderSpy.mock.calls.length - 1]!;
+    expect(lastRenderArgs[1].zoom).toBeCloseTo(7.0, 2);
+    expect(pill.textContent).toBe('z7.0');
+    expect(markersLayer.style.transform).toBe('');
+
+    // Advancing past the old wheel settle deadline must NOT revert the external reset
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(getStore().state.zoom).toBeCloseTo(7.0, 2);
+    expect(pill.textContent).toBe('z7.0');
+    expect(markersLayer.style.transform).toBe('');
+  });
+
+  it('cancels pending wheel settle when drag starts within 90 ms and avoids double-shifting markers', async () => {
+    const { getStore } = renderStage({ settleDelayMs: 60, width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const surface = screen.getByTestId('map-interaction-surface');
+    const markersLayer = screen.getByTestId('map-markers-layer');
+
+    // Wheel-zoom two rapid ticks to schedule a 60 ms settle timer at ~z8.0
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 480, clientY: 320 });
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 480, clientY: 320 });
+
+    const zoomBeforeDrag = getStore().state.zoom;
+
+    // Start dragging within 20 ms (before wheel settle fires)
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 3, clientX: 480, clientY: 320 });
+    fireEvent.pointerMove(surface, { button: 0, pointerId: 3, clientX: 520, clientY: 340 });
+
+    const transformDuringDrag = markersLayer.style.transform;
+    expect(transformDuringDrag).not.toBe('');
+
+    // Advance past the original wheel settle window while STILL dragging
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    // Pending wheel settle must have been cancelled — no mid-drag store commit or transform corruption
+    expect(getStore().state.zoom).toBe(zoomBeforeDrag);
+    expect(markersLayer.style.transform).toBe(transformDuringDrag);
+
+    // Release drag and let settle complete
+    fireEvent.pointerUp(surface, { button: 0, pointerId: 3, clientX: 520, clientY: 340 });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+
+    expect(getStore().state.zoom).toBeGreaterThan(7.8);
+    expect(markersLayer.style.transform).toBe('');
+  });
 });

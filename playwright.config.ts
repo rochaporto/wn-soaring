@@ -151,7 +151,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `./node_modules/.bin/vite preview --host ${PREVIEW_HOST} --port ${PREVIEW_PORT} --strictPort --bypass-lock`,
+    command: `./node_modules/.bin/vite preview --host ${PREVIEW_HOST} --port ${PREVIEW_PORT} --strictPort`,
     url: BASE_URL,
     reuseExistingServer: false,
     timeout: 30_000,

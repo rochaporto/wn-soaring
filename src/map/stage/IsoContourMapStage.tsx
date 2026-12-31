@@ -67,11 +67,23 @@ interface DragSession {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
-  readonly startMosaicLeft: number;
-  readonly startMosaicTop: number;
   lastX: number;
   lastY: number;
   moved: boolean;
+}
+
+interface ViewportCoords {
+  readonly zoom: number;
+  readonly centerLat: number;
+  readonly centerLng: number;
+}
+
+function viewportCoordsMatch(a: ViewportCoords, b: ViewportCoords): boolean {
+  return (
+    Math.abs(a.zoom - b.zoom) < 1e-5 &&
+    Math.abs(a.centerLat - b.centerLat) < 1e-5 &&
+    Math.abs(a.centerLng - b.centerLng) < 1e-5
+  );
 }
 
 function getSafe2DContext(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
@@ -162,6 +174,9 @@ export function IsoContourMapStage({
     [state.centerLat, state.centerLng, state.zoom, stageSize.width, stageSize.height, activeBounds],
   );
 
+  const renderedMetricsRef = useRef<ViewportMetrics>(metrics);
+  renderedMetricsRef.current = metrics;
+
   const metricsRef = useRef<ViewportMetrics>(metrics);
   if (
     !isInteractingRef.current ||
@@ -170,6 +185,13 @@ export function IsoContourMapStage({
   ) {
     metricsRef.current = metrics;
   }
+
+  const lastStoreViewportRef = useRef<ViewportCoords>({
+    zoom: state.zoom,
+    centerLat: state.centerLat,
+    centerLng: state.centerLng,
+  });
+  const stageCommittedViewportRef = useRef<ViewportCoords | null>(null);
 
   const lastRenderDepsRef = useRef<{
     readonly basemapProvider: BasemapProvider;
@@ -260,8 +282,79 @@ export function IsoContourMapStage({
     };
   }, [drawCanvases]);
 
+  const applyOverlayTransform = useCallback((base: ViewportMetrics, live: ViewportMetrics) => {
+    const scale = base.mosaicWidth > 0 ? live.mosaicWidth / base.mosaicWidth : 1;
+    const tx = live.mosaicLeft - base.mosaicLeft * scale;
+    const ty = live.mosaicTop - base.mosaicTop * scale;
+    const isIdentity =
+      Math.abs(scale - 1) < 1e-4 &&
+      Math.abs(tx) < 0.05 &&
+      Math.abs(ty) < 0.05;
+    const transform = isIdentity
+      ? ''
+      : Math.abs(scale - 1) < 1e-4
+        ? `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`
+        : `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${scale.toFixed(6)})`;
+
+    if (vectorLayerRef.current) {
+      vectorLayerRef.current.style.transformOrigin = '0 0';
+      vectorLayerRef.current.style.transform = transform;
+    }
+    if (markersLayerRef.current) {
+      markersLayerRef.current.style.transformOrigin = '0 0';
+      markersLayerRef.current.style.transform = transform;
+    }
+  }, []);
+
+  const syncZoomPill = useCallback((zoom: number) => {
+    const pillEl = stageRef.current?.querySelector('[data-testid="zoom-level-pill"]');
+    if (!pillEl) return;
+    const formatted = zoom.toFixed(1);
+    const last = pillEl.lastChild;
+    if (last && last.nodeType === 3 && pillEl.childNodes.length >= 2) {
+      last.nodeValue = formatted;
+    } else {
+      pillEl.textContent = `z${formatted}`;
+    }
+  }, []);
+
+  const commitStoreViewport = useCallback(
+    (target: ViewportMetrics) => {
+      const nextCoords: ViewportCoords = {
+        zoom: target.zoom,
+        centerLat: target.centerLat,
+        centerLng: target.centerLng,
+      };
+      stageCommittedViewportRef.current = nextCoords;
+      actions.setViewport(nextCoords);
+    },
+    [actions],
+  );
+
   // Re-render canvases when grid, viewport, theme, style, CVD, or provider changes.
   useEffect(() => {
+    const currentStoreViewport: ViewportCoords = {
+      zoom: state.zoom,
+      centerLat: state.centerLat,
+      centerLng: state.centerLng,
+    };
+    const storeViewportChanged = !viewportCoordsMatch(
+      lastStoreViewportRef.current,
+      currentStoreViewport,
+    );
+    lastStoreViewportRef.current = currentStoreViewport;
+
+    let isExternalViewportChange = false;
+    if (storeViewportChanged) {
+      const pending = stageCommittedViewportRef.current;
+      if (pending !== null && viewportCoordsMatch(pending, currentStoreViewport)) {
+        stageCommittedViewportRef.current = null;
+      } else {
+        stageCommittedViewportRef.current = null;
+        isExternalViewportChange = true;
+      }
+    }
+
     const prevDeps = lastRenderDepsRef.current;
     const nonViewportUnchanged =
       prevDeps !== null &&
@@ -287,17 +380,40 @@ export function IsoContourMapStage({
       height: metrics.height,
     };
 
-    // During active pan/zoom, commitInteractiveViewport already painted the latest
-    // Stage 1 frame synchronously; skip redundant or stale React-commit redraws.
-    if (isInteractingRef.current && nonViewportUnchanged) {
+    // External viewport updates (e.g., global 0/+/- shortcuts or Recenter on Alps) are
+    // authoritative: cancel any pending stage settle, clear interactive transforms, and redraw.
+    if (isExternalViewportChange) {
+      rendererRef.current?.cancelPendingSettle();
+      isInteractingRef.current = false;
+      dragRef.current = null;
+      setIsDragging(false);
+      metricsRef.current = metrics;
+      lastDrawnMetricsRef.current = metrics;
+      applyOverlayTransform(metrics, metrics);
+      syncZoomPill(metrics.zoom);
+      drawCanvases(metrics, false);
       return;
     }
 
+    // During active pan/zoom, stage handlers already painted the latest Stage 1 frame
+    // synchronously; rebase overlay transform against the newly-rendered metrics and skip redraw.
+    if (isInteractingRef.current && nonViewportUnchanged) {
+      applyOverlayTransform(metrics, metricsRef.current);
+      return;
+    }
+
+    applyOverlayTransform(metrics, metrics);
+    syncZoomPill(metrics.zoom);
     lastDrawnMetricsRef.current = metrics;
     drawCanvases(metrics, isInteractingRef.current);
   }, [
+    applyOverlayTransform,
     drawCanvases,
+    syncZoomPill,
     metrics,
+    state.zoom,
+    state.centerLat,
+    state.centerLng,
     basemapProvider,
     effectiveStyle,
     state.theme,
@@ -313,20 +429,19 @@ export function IsoContourMapStage({
       lastDrawnMetricsRef.current = nextMetrics;
       isInteractingRef.current = true;
       drawCanvases(nextMetrics, true);
-
-      actions.setViewport({
-        zoom: nextMetrics.zoom,
-        centerLat: nextMetrics.centerLat,
-        centerLng: nextMetrics.centerLng,
-      });
+      applyOverlayTransform(renderedMetricsRef.current, nextMetrics);
+      commitStoreViewport(nextMetrics);
 
       rendererRef.current?.scheduleSettle(() => {
         isInteractingRef.current = false;
-        lastDrawnMetricsRef.current = metricsRef.current;
-        drawCanvases(metricsRef.current, false);
+        const settled = metricsRef.current;
+        lastDrawnMetricsRef.current = settled;
+        applyOverlayTransform(renderedMetricsRef.current, settled);
+        syncZoomPill(settled.zoom);
+        drawCanvases(settled, false);
       }, settleDelayMs);
     },
-    [actions, drawCanvases, settleDelayMs],
+    [applyOverlayTransform, commitStoreViewport, drawCanvases, settleDelayMs, syncZoomPill],
   );
 
   const handleZoomStep = useCallback(
@@ -386,19 +501,15 @@ export function IsoContourMapStage({
       metricsRef.current = next;
       lastDrawnMetricsRef.current = next;
       drawCanvases(next, true);
-      const pillEl = stageRef.current?.querySelector('[data-testid="zoom-level-pill"]');
-      if (pillEl) {
-        pillEl.textContent = `z${next.zoom.toFixed(1)}`;
-      }
+      applyOverlayTransform(renderedMetricsRef.current, next);
+      syncZoomPill(next.zoom);
       rendererRef.current?.scheduleSettle(() => {
         const settled = metricsRef.current;
         lastDrawnMetricsRef.current = settled;
-        actions.setViewport({
-          zoom: settled.zoom,
-          centerLat: settled.centerLat,
-          centerLng: settled.centerLng,
-        });
         isInteractingRef.current = false;
+        commitStoreViewport(settled);
+        applyOverlayTransform(renderedMetricsRef.current, settled);
+        syncZoomPill(settled.zoom);
         drawCanvases(settled, false);
       }, settleDelayMs);
     };
@@ -407,29 +518,26 @@ export function IsoContourMapStage({
     return () => {
       el.removeEventListener('wheel', handleNativeWheel);
     };
-  }, [actions, commitInteractiveViewport, drawCanvases, getLocalPointerCoords, settleDelayMs]);
-
-  const applyDragTransform = useCallback((dx: number, dy: number) => {
-    const transform = dx === 0 && dy === 0 ? '' : `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
-    if (vectorLayerRef.current) {
-      vectorLayerRef.current.style.transform = transform;
-    }
-    if (markersLayerRef.current) {
-      markersLayerRef.current.style.transform = transform;
-    }
-  }, []);
+  }, [
+    applyOverlayTransform,
+    commitInteractiveViewport,
+    commitStoreViewport,
+    drawCanvases,
+    getLocalPointerCoords,
+    settleDelayMs,
+    syncZoomPill,
+  ]);
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
+      // Cancel any pending wheel settle so it cannot fire mid-drag and corrupt markers.
+      rendererRef.current?.cancelPendingSettle();
       const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
-      const m = metricsRef.current;
       dragRef.current = {
         pointerId: e.pointerId,
         startX: x,
         startY: y,
-        startMosaicLeft: m.mosaicLeft,
-        startMosaicTop: m.mosaicTop,
         lastX: x,
         lastY: y,
         moved: false,
@@ -458,6 +566,7 @@ export function IsoContourMapStage({
           setIsDragging(true);
         }
         if (session.moved) {
+          rendererRef.current?.cancelPendingSettle();
           const stepDx = x - session.lastX;
           const stepDy = y - session.lastY;
           session.lastX = x;
@@ -468,10 +577,7 @@ export function IsoContourMapStage({
           lastDrawnMetricsRef.current = next;
           isInteractingRef.current = true;
           drawCanvases(next, true);
-          applyDragTransform(
-            next.mosaicLeft - session.startMosaicLeft,
-            next.mosaicTop - session.startMosaicTop,
-          );
+          applyOverlayTransform(renderedMetricsRef.current, next);
           return;
         }
       }
@@ -479,7 +585,7 @@ export function IsoContourMapStage({
       const geo = screenToLatLng(x, y, metricsRef.current);
       actions.setHoveredCoords(geo.lat, geo.lng);
     },
-    [actions, applyDragTransform, drawCanvases, getLocalPointerCoords],
+    [actions, applyOverlayTransform, drawCanvases, getLocalPointerCoords],
   );
 
   const finishPointer = useCallback(
@@ -488,7 +594,6 @@ export function IsoContourMapStage({
       if (!session || session.pointerId !== e.pointerId) return;
       dragRef.current = null;
       setIsDragging(false);
-      applyDragTransform(0, 0);
 
       if (typeof e.currentTarget.releasePointerCapture === 'function') {
         try {
@@ -498,26 +603,57 @@ export function IsoContourMapStage({
         }
       }
 
-      if (cancelled) return;
+      if (cancelled) {
+        if (isInteractingRef.current) {
+          const settled = metricsRef.current;
+          isInteractingRef.current = false;
+          lastDrawnMetricsRef.current = settled;
+          commitStoreViewport(settled);
+          applyOverlayTransform(renderedMetricsRef.current, settled);
+          syncZoomPill(settled.zoom);
+          drawCanvases(settled, false);
+        } else {
+          applyOverlayTransform(renderedMetricsRef.current, renderedMetricsRef.current);
+        }
+        return;
+      }
 
       if (!session.moved) {
         const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
         const geo = screenToLatLng(x, y, metricsRef.current);
         actions.selectCoords(geo.lat, geo.lng);
+        if (isInteractingRef.current) {
+          const settled = metricsRef.current;
+          isInteractingRef.current = false;
+          lastDrawnMetricsRef.current = settled;
+          commitStoreViewport(settled);
+          applyOverlayTransform(renderedMetricsRef.current, settled);
+          syncZoomPill(settled.zoom);
+          drawCanvases(settled, false);
+        }
       } else {
         const finalMetrics = metricsRef.current;
-        actions.setViewport({
-          zoom: finalMetrics.zoom,
-          centerLat: finalMetrics.centerLat,
-          centerLng: finalMetrics.centerLng,
-        });
+        commitStoreViewport(finalMetrics);
+        applyOverlayTransform(renderedMetricsRef.current, finalMetrics);
         rendererRef.current?.scheduleSettle(() => {
           isInteractingRef.current = false;
-          drawCanvases(metricsRef.current, false);
+          const settled = metricsRef.current;
+          lastDrawnMetricsRef.current = settled;
+          applyOverlayTransform(renderedMetricsRef.current, settled);
+          syncZoomPill(settled.zoom);
+          drawCanvases(settled, false);
         }, settleDelayMs);
       }
     },
-    [actions, applyDragTransform, drawCanvases, getLocalPointerCoords, settleDelayMs],
+    [
+      actions,
+      applyOverlayTransform,
+      commitStoreViewport,
+      drawCanvases,
+      getLocalPointerCoords,
+      settleDelayMs,
+      syncZoomPill,
+    ],
   );
 
   const handlePointerLeave = useCallback(() => {
