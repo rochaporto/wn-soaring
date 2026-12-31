@@ -12,34 +12,52 @@ import './states.css';
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const HARNESS_SELECTOR = '[data-testid="dev-scenario-harness"]';
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
 }
 
-function markOutsideSiblingsInert(dialog: HTMLElement): () => void {
-  const modified: Array<{ el: HTMLElement; hadInert: boolean }> = [];
-  let current: HTMLElement | null = dialog;
+function isInsideHarness(node: Node | null): boolean {
+  if (!(node instanceof Element)) return false;
+  return node.closest(HARNESS_SELECTOR) !== null;
+}
 
+function markOutsideSiblingsInert(dialog: HTMLElement): () => void {
+  const modified: HTMLElement[] = [];
+
+  const markElementOrNonHarnessChildren = (el: HTMLElement) => {
+    if (el.matches(HARNESS_SELECTOR)) {
+      return;
+    }
+    if (el.querySelector(HARNESS_SELECTOR) !== null) {
+      for (const child of Array.from(el.children)) {
+        if (child instanceof HTMLElement) {
+          markElementOrNonHarnessChildren(child);
+        }
+      }
+      return;
+    }
+    if (!el.hasAttribute('inert')) {
+      el.setAttribute('inert', '');
+      modified.push(el);
+    }
+  };
+
+  let current: HTMLElement | null = dialog;
   while (current && current.parentElement && current !== document.body) {
     const parent: HTMLElement = current.parentElement;
     for (const child of Array.from(parent.children)) {
       if (child !== current && child instanceof HTMLElement) {
-        const hadInert = child.hasAttribute('inert');
-        if (!hadInert) {
-          child.setAttribute('inert', '');
-          modified.push({ el: child, hadInert });
-        }
+        markElementOrNonHarnessChildren(child);
       }
     }
     current = parent;
   }
 
   return () => {
-    for (const entry of modified) {
-      if (!entry.hadInert) {
-        entry.el.removeAttribute('inert');
-      }
+    for (const el of modified) {
+      el.removeAttribute('inert');
     }
   };
 }
@@ -238,25 +256,22 @@ export function RbacOverlay() {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    let openedWithShowModal = false;
-    if (typeof dialog.showModal === 'function') {
+    // Open non-modally via show() rather than showModal() so DevScenarioHarness
+    // (z-index: var(--z-harness)) remains above the RBAC scrim and interactive in real browsers,
+    // while scoped `inert` + focus trapping lock background app controls behind the gate.
+    if (typeof dialog.show === 'function') {
       if (!dialog.open) {
         try {
-          dialog.showModal();
-          openedWithShowModal = true;
+          dialog.show();
         } catch {
           dialog.setAttribute('open', '');
         }
-      } else {
-        openedWithShowModal = true;
       }
     } else {
       dialog.setAttribute('open', '');
     }
 
-    // When native top-layer showModal() is unavailable (e.g. jsdom), mark outside
-    // sibling trees inert so keyboard/AT users cannot operate controls behind the scrim.
-    const restoreInert = openedWithShowModal ? () => {} : markOutsideSiblingsInert(dialog);
+    const restoreInert = markOutsideSiblingsInert(dialog);
 
     const focusPrimary = () => {
       if (primaryButtonRef.current) {
@@ -269,7 +284,7 @@ export function RbacOverlay() {
 
     const handleFocusIn = (event: FocusEvent) => {
       const target = event.target;
-      if (target instanceof Node && !dialog.contains(target)) {
+      if (target instanceof Node && !dialog.contains(target) && !isInsideHarness(target)) {
         focusPrimary();
       }
     };
@@ -287,7 +302,11 @@ export function RbacOverlay() {
       } else {
         dialog.removeAttribute('open');
       }
-      if (previouslyFocused && previouslyFocused.isConnected) {
+      if (
+        previouslyFocused &&
+        previouslyFocused.isConnected &&
+        !isInsideHarness(document.activeElement)
+      ) {
         previouslyFocused.focus();
       }
     };

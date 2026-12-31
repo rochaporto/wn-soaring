@@ -850,11 +850,8 @@ describe('StateOverlays', () => {
     // Primary CTA receives focus on open.
     expect(document.activeElement).toBe(signInBtn);
 
-    // Background sibling control is marked inert when showModal fallback is active (or modal top-layer blocks it).
-    expect(bgButton.hasAttribute('inert') || (dialog as HTMLDialogElement).open).toBe(true);
-    if (typeof (dialog as HTMLDialogElement).showModal !== 'function') {
-      expect(bgButton.hasAttribute('inert')).toBe(true);
-    }
+    // Background app control is marked inert so keyboard/AT users cannot reach behind the gate.
+    expect(bgButton.hasAttribute('inert')).toBe(true);
 
     // Shift+Tab from first control wraps to last control inside dialog (never leaves to background).
     fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
@@ -878,15 +875,20 @@ describe('StateOverlays', () => {
     expect(document.activeElement).toBe(bgButton);
   });
 
-  it('invokes native dialog.showModal() and dialog.close() when supported by the runtime', async () => {
+  it('opens RBAC dialog non-modally via show() with scoped inert so DevScenarioHarness remains interactive while app controls are inert', async () => {
+    const originalShow = HTMLDialogElement.prototype.show;
     const originalShowModal = HTMLDialogElement.prototype.showModal;
     const originalClose = HTMLDialogElement.prototype.close;
+    const showSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
     const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     });
     const closeSpy = vi.fn(function (this: HTMLDialogElement) {
       this.removeAttribute('open');
     });
+    HTMLDialogElement.prototype.show = showSpy;
     HTMLDialogElement.prototype.showModal = showModalSpy;
     HTMLDialogElement.prototype.close = closeSpy;
 
@@ -894,20 +896,50 @@ describe('StateOverlays', () => {
       const sampleClient = new SampleForecastDataClient({ loadingDelayMs: 0 });
       const { getStore } = renderWithStore({
         client: sampleClient,
+        includeHarness: true,
         initialSearch: '?scenario=rbac',
+        extra: (
+          <button type="button" data-testid="app-control-behind-rbac">
+            App control behind RBAC
+          </button>
+        ),
       });
 
       const dialog = await screen.findByRole('dialog');
       expect(dialog.tagName).toBe('DIALOG');
-      expect(showModalSpy).toHaveBeenCalledTimes(1);
+      expect(showSpy).toHaveBeenCalledTimes(1);
+      expect(showModalSpy).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Sign in as Trusted Tester' }));
+      const harness = screen.getByTestId('dev-scenario-harness');
+      const appControl = screen.getByTestId('app-control-behind-rbac');
+      const signInBtn = screen.getByRole('button', { name: 'Sign in as Trusted Tester' });
+
+      // Background app control is marked inert, while DevScenarioHarness stays interactive.
+      expect(appControl.hasAttribute('inert')).toBe(true);
+      expect(harness.hasAttribute('inert')).toBe(false);
+
+      // Stray focusin on background app control snaps back into the RBAC dialog.
+      fireEvent.focusIn(appControl);
+      expect(document.activeElement).toBe(signInBtn);
+
+      // Focusing and clicking theme toggle inside DevScenarioHarness works without losing focus.
+      const darkBtn = screen.getByTestId('theme-btn-dark');
+      darkBtn.focus();
+      fireEvent.focusIn(darkBtn);
+      expect(document.activeElement).toBe(darkBtn);
+      fireEvent.click(darkBtn);
+      expect(getStore().state.theme).toBe('dark');
+
+      // Clicking another scenario in DevScenarioHarness switches out of RBAC and cleans up inert/dialog.
+      fireEvent.click(screen.getByTestId('scenario-btn-empty'));
       await waitFor(() => {
-        expect(getStore().state.scenario).toBe('populated');
+        expect(getStore().state.scenario).toBe('empty');
         expect(screen.queryByRole('dialog')).toBeNull();
       });
       expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(appControl.hasAttribute('inert')).toBe(false);
     } finally {
+      HTMLDialogElement.prototype.show = originalShow;
       HTMLDialogElement.prototype.showModal = originalShowModal;
       HTMLDialogElement.prototype.close = originalClose;
     }

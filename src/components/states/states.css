@@ -96,16 +96,6 @@
   display: none;
 }
 
-.wf2-rbac-dialog:modal {
-  position: fixed;
-  inset: 0;
-}
-
-.wf2-rbac-dialog::backdrop {
-  background: var(--bg-scrim-strong);
-  backdrop-filter: blur(4px);
-}
-
 /* Non-Blocking Inline Refetch Indicator */
 .wf2-inline-loading-wrap {
   position: absolute;
