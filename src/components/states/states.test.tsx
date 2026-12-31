@@ -251,6 +251,15 @@ describe('stateLogic pure visibility and domain boundary rules', () => {
     outsideDomain: false,
     centerLat: DOMAIN_CENTER.lat,
     centerLng: DOMAIN_CENTER.lng,
+    manifest: makeManifest(),
+    layerGrid: makeFakeLayerGrid({
+      layer: 'pfd',
+      day: 0,
+      hour: 14,
+      stat: 'p50',
+      polar: '18m',
+      scenario: 'populated',
+    }),
     manifestLoading: false,
     layerLoading: false,
     manifestError: null,
@@ -272,11 +281,34 @@ describe('stateLogic pure visibility and domain boundary rules', () => {
       showRbacOverlay: false,
       showErrorOverlay: false,
       showLoadingOverlay: false,
+      showInlineLoading: false,
       showEmptyOverlay: false,
       showStaleBanner: false,
       showOutsideDomainBanner: false,
       errorMessage: null,
     });
+
+    // Initial load (manifest === null or first grid pending) uses blocking loading overlay.
+    const initialLoadVis = resolveUiStateVisibility({
+      ...baseInput,
+      manifest: null,
+      layerGrid: null,
+      manifestLoading: true,
+      layerLoading: true,
+      hasLoadedOnce: false,
+    });
+    expect(initialLoadVis.showLoadingOverlay).toBe(true);
+    expect(initialLoadVis.showInlineLoading).toBe(false);
+
+    // Subsequent hour-scrub / layer-switch refetch uses non-blocking inline loading indicator.
+    const refetchVis = resolveUiStateVisibility({
+      ...baseInput,
+      layerGrid: null,
+      layerLoading: true,
+      hasLoadedOnce: true,
+    });
+    expect(refetchVis.showLoadingOverlay).toBe(false);
+    expect(refetchVis.showInlineLoading).toBe(true);
 
     // Orthogonal runtime states in populated mode do not trigger blocking overlays.
     const orthogonal = resolveUiStateVisibility({
@@ -617,6 +649,96 @@ describe('StateOverlays', () => {
     });
   });
 
+  it('uses a non-blocking inline loading indicator during hour-scrub and layer-switch refetches after initial load', async () => {
+    let callCount = 0;
+    let resolveRefetch!: (grid: QuantizedLayerGrid) => void;
+    const fake = createFakeClient({
+      getLayerGrid: (req) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return Promise.resolve(makeFakeLayerGrid(req));
+        }
+        return new Promise<QuantizedLayerGrid>((resolve) => {
+          resolveRefetch = resolve;
+        });
+      },
+    });
+    const mapClick = vi.fn();
+
+    const { container, getStore } = renderWithStore({
+      client: fake.client,
+      extra: (
+        <button type="button" onClick={mapClick}>
+          Map scrubber button
+        </button>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(getStore().state.manifest).not.toBeNull();
+      expect(getStore().state.layerGrid).not.toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    // Trigger subsequent hour scrub refetch: must NOT flash blocking loading overlay scrim.
+    act(() => {
+      getStore().actions.setHour(15);
+    });
+
+    const inlineIndicator = await screen.findByRole('status');
+    expect(inlineIndicator.getAttribute('aria-busy')).toBe('true');
+    expect(container.querySelector('[data-state-indicator="inline-loading"]')).not.toBeNull();
+    expect(container.querySelector('[data-state-overlay="loading"]')).toBeNull();
+
+    // Unrelated map control remains unblocked during refetch.
+    fireEvent.click(screen.getByRole('button', { name: 'Map scrubber button' }));
+    expect(mapClick).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveRefetch(
+        makeFakeLayerGrid({
+          layer: 'pfd',
+          day: 0,
+          hour: 15,
+          stat: 'p50',
+          polar: '18m',
+          scenario: 'populated',
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-state-indicator="inline-loading"]')).toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    // Subsequent layer switch refetch also uses non-blocking inline indicator (no blocking scrim).
+    act(() => {
+      getStore().actions.setLayer('wstar');
+    });
+
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(container.querySelector('[data-state-indicator="inline-loading"]')).not.toBeNull();
+    expect(container.querySelector('[data-state-overlay="loading"]')).toBeNull();
+
+    await act(async () => {
+      resolveRefetch(
+        makeFakeLayerGrid({
+          layer: 'wstar',
+          day: 0,
+          hour: 15,
+          stat: 'p50',
+          polar: '18m',
+          scenario: 'populated',
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-state-indicator="inline-loading"]')).toBeNull();
+    });
+  });
+
   it('renders error overlay with retry action and fallback guidance, and recovers via ForecastStore.retry()', async () => {
     let shouldFail = true;
     const fake = createFakeClient({
@@ -691,6 +813,104 @@ describe('StateOverlays', () => {
       expect(getStore().state.scenario).toBe('populated');
       expect(screen.queryByRole('dialog')).toBeNull();
     });
+  });
+
+  it('manages keyboard focus, traps Tab, blocks Escape, and marks background controls inert when RBAC dialog opens and closes', async () => {
+    const sampleClient = new SampleForecastDataClient({ loadingDelayMs: 0 });
+    const { getStore } = renderWithStore({
+      client: sampleClient,
+      initialSearch: '',
+      extra: (
+        <button type="button" data-testid="background-control">
+          Background map control
+        </button>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(getStore().state.manifest).not.toBeNull();
+    });
+
+    const bgButton = screen.getByTestId('background-control');
+    bgButton.focus();
+    expect(document.activeElement).toBe(bgButton);
+
+    // Open RBAC gate.
+    act(() => {
+      getStore().actions.setScenario('rbac');
+    });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog.hasAttribute('open')).toBe(true);
+
+    const signInBtn = screen.getByRole('button', { name: 'Sign in as Trusted Tester' });
+    const requestBtn = screen.getByRole('button', { name: 'Request club invite' });
+
+    // Primary CTA receives focus on open.
+    expect(document.activeElement).toBe(signInBtn);
+
+    // Background sibling control is marked inert when showModal fallback is active (or modal top-layer blocks it).
+    expect(bgButton.hasAttribute('inert') || (dialog as HTMLDialogElement).open).toBe(true);
+    if (typeof (dialog as HTMLDialogElement).showModal !== 'function') {
+      expect(bgButton.hasAttribute('inert')).toBe(true);
+    }
+
+    // Shift+Tab from first control wraps to last control inside dialog (never leaves to background).
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(requestBtn);
+
+    // Tab from last control wraps back to first control inside dialog.
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: false });
+    expect(document.activeElement).toBe(signInBtn);
+
+    // Pressing Escape does not bypass the RBAC gate.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(getStore().state.scenario).toBe('rbac');
+
+    // Closing RBAC gate removes inert from background control and restores previous focus.
+    fireEvent.click(signInBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(bgButton.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(bgButton);
+  });
+
+  it('invokes native dialog.showModal() and dialog.close() when supported by the runtime', async () => {
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    const originalClose = HTMLDialogElement.prototype.close;
+    const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    const closeSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    });
+    HTMLDialogElement.prototype.showModal = showModalSpy;
+    HTMLDialogElement.prototype.close = closeSpy;
+
+    try {
+      const sampleClient = new SampleForecastDataClient({ loadingDelayMs: 0 });
+      const { getStore } = renderWithStore({
+        client: sampleClient,
+        initialSearch: '?scenario=rbac',
+      });
+
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog.tagName).toBe('DIALOG');
+      expect(showModalSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in as Trusted Tester' }));
+      await waitFor(() => {
+        expect(getStore().state.scenario).toBe('populated');
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLDialogElement.prototype.showModal = originalShowModal;
+      HTMLDialogElement.prototype.close = originalClose;
+    }
   });
 
   it('supports placement filtering for banners-only and overlays-only composition', async () => {
@@ -1052,7 +1272,8 @@ describe('states.css design token contract', () => {
       );
     }
 
-    // Zero hardcoded hex colors in states.css (all colors must flow from tokens.css).
+    // Zero hardcoded hex, rgb()/rgba(), or hsl()/hsla() color literals in states.css.
     expect(statesCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(statesCss).not.toMatch(/\b(?:rgba?|hsla?)\s*\(/i);
   });
 });

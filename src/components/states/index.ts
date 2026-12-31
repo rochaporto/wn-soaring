@@ -5,6 +5,7 @@ export {
 export {
   EmptyOverlay,
   ErrorOverlay,
+  InlineLoadingIndicator,
   LoadingOverlay,
   OutsideDomainBanner,
   RbacOverlay,

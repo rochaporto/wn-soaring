@@ -34,17 +34,23 @@ export type UiStateVisibilityInput = Pick<
   | 'outsideDomain'
   | 'centerLat'
   | 'centerLng'
+  | 'manifest'
+  | 'layerGrid'
   | 'manifestLoading'
   | 'layerLoading'
   | 'manifestError'
   | 'layerError'
   | 'terrainError'
->;
+> & {
+  /** Optional lifecycle hint from StateOverlays indicating an initial grid has already loaded. */
+  readonly hasLoadedOnce?: boolean;
+};
 
 export interface UiStateVisibility {
   readonly showRbacOverlay: boolean;
   readonly showErrorOverlay: boolean;
   readonly showLoadingOverlay: boolean;
+  readonly showInlineLoading: boolean;
   readonly showEmptyOverlay: boolean;
   readonly showStaleBanner: boolean;
   readonly showOutsideDomainBanner: boolean;
@@ -87,11 +93,23 @@ export function resolveUiStateVisibility(state: UiStateVisibilityInput): UiState
 
   const showRbacOverlay = state.scenario === 'rbac' || isRbacError;
   const showErrorOverlay = !showRbacOverlay && (state.scenario === 'error' || firstError !== null);
+
+  const isPopulatedLoading =
+    state.scenario === 'populated' && (state.manifestLoading || state.layerLoading);
+  // Show the full blocking loading overlay only for the explicit `loading` scenario or during
+  // initial cycle/grid hydration. Subsequent hour-scrub and layer-switch refetches keep the
+  // map unblocked with a non-blocking inline indicator instead of flashing a full scrim.
+  const isInitialLoad =
+    state.manifest === null ||
+    state.manifestLoading ||
+    (state.hasLoadedOnce === false && state.layerGrid === null);
+
   const showLoadingOverlay =
     !showRbacOverlay &&
     !showErrorOverlay &&
-    (state.scenario === 'loading' ||
-      (state.scenario === 'populated' && (state.manifestLoading || state.layerLoading)));
+    (state.scenario === 'loading' || (isPopulatedLoading && isInitialLoad));
+  const showInlineLoading =
+    !showRbacOverlay && !showErrorOverlay && !showLoadingOverlay && isPopulatedLoading;
   const showEmptyOverlay =
     !showRbacOverlay && !showErrorOverlay && !showLoadingOverlay && state.scenario === 'empty';
 
@@ -105,6 +123,7 @@ export function resolveUiStateVisibility(state: UiStateVisibilityInput): UiState
     showRbacOverlay,
     showErrorOverlay,
     showLoadingOverlay,
+    showInlineLoading,
     showEmptyOverlay,
     showStaleBanner,
     showOutsideDomainBanner,

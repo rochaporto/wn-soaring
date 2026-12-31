@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useForecastStore } from '../../state';
 import {
   checkAgainFromStale,
@@ -9,6 +9,40 @@ import {
   resolveUiStateVisibility,
 } from './stateLogic';
 import './states.css';
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+}
+
+function markOutsideSiblingsInert(dialog: HTMLElement): () => void {
+  const modified: Array<{ el: HTMLElement; hadInert: boolean }> = [];
+  let current: HTMLElement | null = dialog;
+
+  while (current && current.parentElement && current !== document.body) {
+    const parent: HTMLElement = current.parentElement;
+    for (const child of Array.from(parent.children)) {
+      if (child !== current && child instanceof HTMLElement) {
+        const hadInert = child.hasAttribute('inert');
+        if (!hadInert) {
+          child.setAttribute('inert', '');
+          modified.push({ el: child, hadInert });
+        }
+      }
+    }
+    current = parent;
+  }
+
+  return () => {
+    for (const entry of modified) {
+      if (!entry.hadInert) {
+        entry.el.removeAttribute('inert');
+      }
+    }
+  };
+}
 
 export type StateOverlaysPlacement = 'all' | 'banners' | 'overlays';
 
@@ -113,6 +147,25 @@ export function LoadingOverlay() {
   );
 }
 
+export function InlineLoadingIndicator() {
+  return (
+    <div
+      className="wf2-inline-loading-wrap"
+      data-state-indicator="inline-loading"
+    >
+      <div
+        className="wf2-inline-loading-pill"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+      >
+        <span className="wf2-inline-loading-dot" aria-hidden="true" />
+        <span>Updating forecast frame...</span>
+      </div>
+    </div>
+  );
+}
+
 export interface ErrorOverlayProps {
   readonly message: string | null;
 }
@@ -170,11 +223,75 @@ export function ErrorOverlay({ message }: ErrorOverlayProps) {
 export function RbacOverlay() {
   const { state, actions } = useForecastStore();
   const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
   const [inviteRequested, setInviteRequested] = useState(false);
 
   useEffect(() => {
     setInviteRequested(false);
   }, [state.scenario]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    let openedWithShowModal = false;
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) {
+        try {
+          dialog.showModal();
+          openedWithShowModal = true;
+        } catch {
+          dialog.setAttribute('open', '');
+        }
+      } else {
+        openedWithShowModal = true;
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
+
+    // When native top-layer showModal() is unavailable (e.g. jsdom), mark outside
+    // sibling trees inert so keyboard/AT users cannot operate controls behind the scrim.
+    const restoreInert = openedWithShowModal ? () => {} : markOutsideSiblingsInert(dialog);
+
+    const focusPrimary = () => {
+      if (primaryButtonRef.current) {
+        primaryButtonRef.current.focus();
+      } else {
+        dialog.focus();
+      }
+    };
+    focusPrimary();
+
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof Node && !dialog.contains(target)) {
+        focusPrimary();
+      }
+    };
+    document.addEventListener('focusin', handleFocusIn);
+
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn);
+      restoreInert();
+      if (dialog.open && typeof dialog.close === 'function') {
+        try {
+          dialog.close();
+        } catch {
+          dialog.removeAttribute('open');
+        }
+      } else {
+        dialog.removeAttribute('open');
+      }
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
 
   const handleSignIn = () => {
     if (state.scenario === 'rbac') {
@@ -184,13 +301,49 @@ export function RbacOverlay() {
     }
   };
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key === 'Escape') {
+      // RBAC access gate cannot be bypassed via Escape.
+      event.preventDefault();
+      return;
+    }
+
+    if (event.key !== 'Tab') return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const focusables = getFocusableElements(dialog);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = document.activeElement;
+
+    if (event.shiftKey) {
+      if (active === first || !dialog.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !dialog.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
-    <div
-      className="wf2-state-overlay wf2-state-overlay--rbac"
-      role="dialog"
+    <dialog
+      ref={dialogRef}
+      className="wf2-state-overlay wf2-state-overlay--rbac wf2-rbac-dialog"
       aria-modal="true"
       aria-labelledby={titleId}
       data-state-overlay="rbac"
+      tabIndex={-1}
+      onCancel={(event) => event.preventDefault()}
+      onKeyDown={handleKeyDown}
     >
       <div className="wf2-state-card">
         <span className="wf2-state-badge wf2-state-badge--accent">Trusted Tester Preview</span>
@@ -202,7 +355,12 @@ export function RbacOverlay() {
           OGD (CC-BY). Internal WeatherNext datasets remain isolated until Iteration 2.
         </p>
         <div className="wf2-state-actions">
-          <button type="button" className="wf2-btn wf2-btn--primary" onClick={handleSignIn}>
+          <button
+            ref={primaryButtonRef}
+            type="button"
+            className="wf2-btn wf2-btn--primary"
+            onClick={handleSignIn}
+          >
             Sign in as Trusted Tester
           </button>
           <button
@@ -219,13 +377,28 @@ export function RbacOverlay() {
           </p>
         ) : null}
       </div>
-    </div>
+    </dialog>
   );
 }
 
 export function StateOverlays({ placement = 'all', className }: StateOverlaysProps) {
   const { state } = useForecastStore();
-  const visibility = resolveUiStateVisibility(state);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(
+    () => state.manifest !== null && state.layerGrid !== null,
+  );
+
+  useEffect(() => {
+    if (state.scenario !== 'populated' || state.manifest === null) {
+      setHasLoadedOnce(false);
+    } else if (state.layerGrid !== null && !state.layerLoading) {
+      setHasLoadedOnce(true);
+    }
+  }, [state.scenario, state.manifest, state.layerGrid, state.layerLoading]);
+
+  const visibility = resolveUiStateVisibility({
+    ...state,
+    hasLoadedOnce,
+  });
 
   const includeBanners = placement === 'all' || placement === 'banners';
   const includeOverlays = placement === 'all' || placement === 'overlays';
@@ -237,6 +410,7 @@ export function StateOverlays({ placement = 'all', className }: StateOverlaysPro
     (visibility.showRbacOverlay ||
       visibility.showErrorOverlay ||
       visibility.showLoadingOverlay ||
+      visibility.showInlineLoading ||
       visibility.showEmptyOverlay);
 
   if (!hasBanners && !hasOverlay) {
@@ -254,6 +428,7 @@ export function StateOverlays({ placement = 'all', className }: StateOverlaysPro
 
       {includeOverlays && visibility.showEmptyOverlay ? <EmptyOverlay /> : null}
       {includeOverlays && visibility.showLoadingOverlay ? <LoadingOverlay /> : null}
+      {includeOverlays && visibility.showInlineLoading ? <InlineLoadingIndicator /> : null}
       {includeOverlays && visibility.showErrorOverlay ? (
         <ErrorOverlay message={visibility.errorMessage} />
       ) : null}
