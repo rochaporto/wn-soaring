@@ -13,8 +13,8 @@ export const MIN_MAP_ZOOM = 7.0;
 export const MAX_MAP_ZOOM = 11.0;
 export const DEFAULT_MAP_ZOOM = DOMAIN_TILE_Z;
 export const ZOOM_BUTTON_STEP = 0.5;
-export const BASE_TILE_PX = 256;
 
+const BASE_TILE_PX = 256;
 const COVER_EPSILON = 1 + 1e-4;
 const CLAMP_EPSILON = 1e-9;
 

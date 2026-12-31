@@ -5,21 +5,18 @@ import type {
   ThemeMode,
 } from '../../contracts/forecast';
 import { LAYER_QUANTIZATION, scaleForLayer } from '../../domain/layers';
-import {
-  clampOverlayOpacity,
-  OVERLAY_OPACITY_MAX,
-  OVERLAY_OPACITY_MIN,
-} from '../../state/storage';
+import { clampOverlayOpacity } from '../../state/storage';
 import { getLayerPalette } from '../../styles/palettes';
 import { latLngToScreen, type ViewportMetrics } from './viewportMath';
 
 export const SETTLE_DELAY_MS = 90;
-export const PERF_MARK_PAN_FRAME = 'wf2:pan-frame';
-export const PERF_MARK_CONTOUR_SETTLE_START = 'wf2:contour-settle-start';
-export const PERF_MARK_CONTOUR_SETTLE_END = 'wf2:contour-settle-end';
-export const PERF_MEASURE_CONTOUR_SETTLE = 'wf2:contour-settle';
-export const OVERLAY_OPACITY_MIN_PERCENT = OVERLAY_OPACITY_MIN;
-export const OVERLAY_OPACITY_MAX_PERCENT = OVERLAY_OPACITY_MAX;
+
+export const PERF_MARKS = {
+  PAN_FRAME: 'wf2:pan-frame',
+  CONTOUR_SETTLE_START: 'wf2:contour-settle-start',
+  CONTOUR_SETTLE_END: 'wf2:contour-settle-end',
+  CONTOUR_SETTLE_MEASURE: 'wf2:contour-settle',
+} as const;
 
 export type RenderStage = 'empty' | 'stage1-blit' | 'stage2-crisp';
 
@@ -284,7 +281,7 @@ export function renderStage2CrispBuffer(
       ? targetBuffer
       : new Uint8ClampedArray(byteLen);
 
-  safePerfMark(PERF_MARK_CONTOUR_SETTLE_START);
+  safePerfMark(PERF_MARKS.CONTOUR_SETTLE_START);
   try {
     out.fill(0);
     if (options.isEmptyScenario) {
@@ -472,11 +469,11 @@ export function renderStage2CrispBuffer(
 
     return out;
   } finally {
-    safePerfMark(PERF_MARK_CONTOUR_SETTLE_END);
+    safePerfMark(PERF_MARKS.CONTOUR_SETTLE_END);
     safePerfMeasure(
-      PERF_MEASURE_CONTOUR_SETTLE,
-      PERF_MARK_CONTOUR_SETTLE_START,
-      PERF_MARK_CONTOUR_SETTLE_END,
+      PERF_MARKS.CONTOUR_SETTLE_MEASURE,
+      PERF_MARKS.CONTOUR_SETTLE_START,
+      PERF_MARKS.CONTOUR_SETTLE_END,
     );
   }
 }
@@ -603,7 +600,7 @@ export function createIsoContourRenderer(): IsoContourRenderer {
         ctx.drawImage(stage1Surface.canvas, rect.left, rect.top, rect.width, rect.height);
         ctx.restore();
       }
-      safePerfMark(PERF_MARK_PAN_FRAME);
+      safePerfMark(PERF_MARKS.PAN_FRAME);
       lastStage = 'stage1-blit';
       return lastStage;
     }

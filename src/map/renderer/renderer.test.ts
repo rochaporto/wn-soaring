@@ -18,9 +18,7 @@ import {
   buildStage1TextureBuffer,
   createIsoContourRenderer,
   normalizeOverlayOpacity,
-  PERF_MARK_CONTOUR_SETTLE_END,
-  PERF_MARK_CONTOUR_SETTLE_START,
-  PERF_MARK_PAN_FRAME,
+  PERF_MARKS,
   renderStage2CrispBuffer,
   SETTLE_DELAY_MS,
   shouldUseMultiplyBlend,
@@ -522,7 +520,7 @@ describe('isoContourRenderer — 2-stage rendering, transparent cutoffs, CVD, bl
     expect(renderer.renderFrame(fake.ctx, grid, m1, { interactive: true, cvd: false })).toBe('stage1-blit');
     expect(renderer.getTextureBuildCount()).toBe(1);
     expect(fake.drawImageCalls).toBe(1);
-    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_PAN_FRAME);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.PAN_FRAME);
 
     // Frame 2 (interactive zoom): reuses cached Stage 1 texture (buildCount stays 1!)
     expect(renderer.renderFrame(fake.ctx, grid, m2, { interactive: true, cvd: false })).toBe('stage1-blit');
@@ -545,8 +543,8 @@ describe('isoContourRenderer — 2-stage rendering, transparent cutoffs, CVD, bl
     expect(settled).toBe(1);
     expect(renderer.getLastStage()).toBe('stage2-crisp');
     expect(renderer.getStage2PassCount()).toBe(1);
-    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_START);
-    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_END);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_START);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_END);
 
     // Switching CVD palette invalidates Stage 1 cache on next interactive frame
     renderer.renderFrame(fake.ctx, grid, m2, { interactive: true, cvd: true });

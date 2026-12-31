@@ -1,19 +1,19 @@
 import type { InspectorDockMode } from '../../contracts/inspector';
 
-export const HUD_EDGE_PADDING_PX = 12;
-export const HUD_GAP_PX = 10;
-export const ZOOM_CONTROLS_WIDTH_PX = 36;
-export const ZOOM_CONTROLS_HEIGHT_PX = 132;
-export const LEGEND_WIDTH_DESKTOP_PX = 152;
-export const LEGEND_WIDTH_COMPACT_PX = 136;
-export const LEGEND_HEIGHT_FULL_PX = 276;
-export const LEGEND_HEIGHT_COMPACT_PX = 236;
-export const ATTRIBUTION_HEIGHT_PX = 30;
-export const HOVER_CARD_WIDTH_PX = 236;
-export const HOVER_CARD_HEIGHT_PX = 128;
-export const BASE_SCRUBBER_CLEARANCE_PX = 84;
-export const MOBILE_SCRUBBER_CLEARANCE_PX = 72;
-export const BOTTOM_DOCK_LIFT_PX = 16;
+const HUD_EDGE_PADDING_PX = 12;
+const HUD_GAP_PX = 10;
+const ZOOM_CONTROLS_WIDTH_PX = 36;
+const ZOOM_CONTROLS_HEIGHT_PX = 132;
+const LEGEND_WIDTH_DESKTOP_PX = 152;
+const LEGEND_WIDTH_COMPACT_PX = 136;
+const LEGEND_HEIGHT_FULL_PX = 276;
+const LEGEND_HEIGHT_COMPACT_PX = 236;
+const ATTRIBUTION_HEIGHT_PX = 30;
+const HOVER_CARD_WIDTH_PX = 236;
+const HOVER_CARD_HEIGHT_PX = 128;
+const BASE_SCRUBBER_CLEARANCE_PX = 84;
+const MOBILE_SCRUBBER_CLEARANCE_PX = 72;
+const BOTTOM_DOCK_LIFT_PX = 16;
 
 export type HudDockLayoutMode = 'side' | 'bottom' | 'closed';
 

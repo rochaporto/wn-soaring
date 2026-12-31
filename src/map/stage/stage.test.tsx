@@ -32,11 +32,7 @@ import {
   useForecastStore,
   type ForecastStoreContextValue,
 } from '../../state';
-import {
-  PERF_MARK_CONTOUR_SETTLE_END,
-  PERF_MARK_CONTOUR_SETTLE_START,
-  PERF_MARK_PAN_FRAME,
-} from '../renderer/isoContourRenderer';
+import { PERF_MARKS } from '../renderer/isoContourRenderer';
 import { computeViewportMetrics, latLngToScreen } from '../renderer/viewportMath';
 import { computeHudBoundingBoxes, computeHudLayout, rectsOverlap } from './hudLayout';
 import { IsoContourMapStage } from './IsoContourMapStage';
@@ -516,16 +512,16 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     const surface = screen.getByTestId('map-interaction-surface');
     fireEvent.wheel(surface, { deltaY: -200, clientX: 520, clientY: 300 });
 
-    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_PAN_FRAME);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.PAN_FRAME);
     expect(Number.parseFloat(pill.textContent!.slice(1))).toBeGreaterThan(7.0);
-    expect(markSpy).not.toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_START);
+    expect(markSpy).not.toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_START);
 
     act(() => {
       vi.advanceTimersByTime(60);
     });
 
-    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_START);
-    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_END);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_START);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARKS.CONTOUR_SETTLE_END);
 
     // Zoom controls (+, −, reset ⌖)
     const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' });
