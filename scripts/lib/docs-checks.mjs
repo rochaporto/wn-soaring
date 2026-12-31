@@ -315,11 +315,12 @@ export function checkScriptParity(docTexts, packageScripts) {
   const invoked = new Set();
 
   const runRegex =
-    /\bnpm\s+(?:run|run-script)(?:\s+--[a-z0-9-]+(?:=\S+)?)*\s+([a-z0-9][a-z0-9:._-]*)(?=$|[\s`"'.,;)|&/])/gi;
+    /\bnpm\s+(?:run|run-script)(?:\s+--[a-z0-9-]+(?:=\S+)?)*\s+([a-z0-9](?:[a-z0-9:._-]*[a-z0-9])?)(?=$|[\s`"',;!?)\]}|&/]|[.:](?![a-z0-9]))/gi;
   let match;
   while ((match = runRegex.exec(combined)) !== null) invoked.add(match[1]);
 
-  const shorthandRegex = /\bnpm\s+(test|start|stop|restart)(?=$|[\s`"'.,;)|&/])/gi;
+  const shorthandRegex =
+    /\bnpm\s+(test|start|stop|restart)(?=$|[\s`"',;!?)\]}|&/]|[.:](?![a-z0-9]))/gi;
   while ((match = shorthandRegex.exec(combined)) !== null) invoked.add(match[1].toLowerCase());
 
   const documented = expected.filter((name) => invoked.has(name));

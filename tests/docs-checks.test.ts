@@ -373,6 +373,31 @@ describe('extractPackageScripts and checkScriptParity', () => {
       documented: ['test', 'typecheck'],
     });
   });
+
+  it('parses unquoted npm script invocations followed by sentence punctuation (., :, ?, !)', () => {
+    const scripts = ['build', 'dev', 'preview', 'test', 'test:e2e', 'typecheck'];
+    const proseDocs = [
+      'To create a production bundle, run npm run build.',
+      'npm run dev: start the local dev server.',
+      'For browser verification, run npm run test:e2e: runs Playwright against dist/.',
+      'Also run npm run test:e2e.',
+      'Did you run npm run preview? Run npm run typecheck! Finally run npm test:',
+    ];
+
+    expect(checkScriptParity(proseDocs, scripts)).toEqual({
+      ok: true,
+      missing: [],
+      unknown: [],
+      documented: scripts,
+    });
+
+    expect(checkScriptParity('Run npm run build:ghost.', ['build'])).toEqual({
+      ok: false,
+      missing: ['build'],
+      unknown: ['build:ghost'],
+      documented: [],
+    });
+  });
 });
 
 describe('extractRelativeLinks and verifyRelativeLinks', () => {
