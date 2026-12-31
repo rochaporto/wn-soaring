@@ -932,4 +932,89 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     expect(getStore().state.zoom).toBeGreaterThan(7.8);
     expect(markersLayer.style.transform).toBe('');
   });
+
+  it('preserves live viewport and overlay transform when layerGrid, theme, or CVD changes mid-drag or before wheel settle', async () => {
+    const { getStore, fakeBase } = renderStage({ settleDelayMs: 60, width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    // Switch to hourly W* layer and zoom in so drag has room to pan
+    act(() => {
+      getStore().actions.setLayer('wstar');
+      getStore().actions.setViewport({ zoom: 8.6, centerLat: 46.75, centerLng: 8.6 });
+    });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid?.layer).toBe('wstar');
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const surface = screen.getByTestId('map-interaction-surface');
+    const markersLayer = screen.getByTestId('map-markers-layer');
+    const pill = screen.getByTestId('zoom-level-pill');
+
+    // (a) Drag the map and, while holding the pointer button, trigger a non-viewport state change
+    // (toggling theme + CVD + stepping hour) — must redraw at the live dragged viewport, NOT snap back.
+    const initialCenterLng = getStore().state.centerLng;
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 7, clientX: 480, clientY: 320 });
+    fireEvent.pointerMove(surface, { button: 0, pointerId: 7, clientX: 560, clientY: 350 });
+
+    const transformWhileDragging = markersLayer.style.transform;
+    expect(transformWhileDragging).toMatch(/translate3d\(/);
+    const draggedViewport = fakeBase.renderSpy.mock.calls.at(-1)![1] as ViewportState;
+    expect(Math.abs(draggedViewport.centerLng - initialCenterLng)).toBeGreaterThan(0.05);
+
+    fakeBase.renderSpy.mockClear();
+    act(() => {
+      getStore().actions.setTheme('dark');
+      getStore().actions.setBasemapLayout({ cvdSafe: true });
+      getStore().actions.stepHour(1);
+    });
+    // Flush async layerGrid replacement promise for the stepped hour while STILL holding pointer
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Redrew with new hour/layerGrid/theme/CVD at the LIVE dragged viewport and kept markers translated
+    expect(fakeBase.renderSpy).toHaveBeenCalled();
+    const midDragRedrawViewport = fakeBase.renderSpy.mock.calls.at(-1)![1] as ViewportState;
+    expect(midDragRedrawViewport.centerLng).toBeCloseTo(draggedViewport.centerLng, 4);
+    expect(midDragRedrawViewport.centerLat).toBeCloseTo(draggedViewport.centerLat, 4);
+    expect(markersLayer.style.transform).toBe(transformWhileDragging);
+
+    // Finish drag and settle
+    fireEvent.pointerUp(surface, { button: 0, pointerId: 7, clientX: 560, clientY: 350 });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    expect(markersLayer.style.transform).toBe('');
+
+    // (b) Multi-tick wheel zoom followed by theme/CVD toggle inside the 60 ms settle window
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 480, clientY: 320 });
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 480, clientY: 320 });
+    const liveZoomBeforeToggle = Number.parseFloat(pill.textContent!.slice(1));
+    expect(liveZoomBeforeToggle).toBeGreaterThan(9.3);
+    expect(markersLayer.style.transform).toMatch(/scale\(/);
+
+    fakeBase.renderSpy.mockClear();
+    act(() => {
+      getStore().actions.setTheme('light');
+      getStore().actions.setBasemapLayout({ cvdSafe: false });
+    });
+
+    // Must keep live wheel-zoomed viewport, zoom pill, and scale transform until settle
+    expect(fakeBase.renderSpy).toHaveBeenCalled();
+    const midWheelRedrawViewport = fakeBase.renderSpy.mock.calls.at(-1)![1] as ViewportState;
+    expect(midWheelRedrawViewport.zoom).toBeCloseTo(liveZoomBeforeToggle, 1);
+    expect(Number.parseFloat(pill.textContent!.slice(1))).toBeCloseTo(liveZoomBeforeToggle, 1);
+    expect(markersLayer.style.transform).toMatch(/scale\(/);
+
+    // After settle, final zoom commits cleanly and transform clears
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    expect(getStore().state.zoom).toBeCloseTo(liveZoomBeforeToggle, 1);
+    expect(markersLayer.style.transform).toBe('');
+  });
 });

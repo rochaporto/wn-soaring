@@ -402,10 +402,11 @@ export function IsoContourMapStage({
       return;
     }
 
-    applyOverlayTransform(metrics, metrics);
-    syncZoomPill(metrics.zoom);
-    lastDrawnMetricsRef.current = metrics;
-    drawCanvases(metrics, isInteractingRef.current);
+    const target = isInteractingRef.current ? metricsRef.current : metrics;
+    applyOverlayTransform(metrics, target);
+    syncZoomPill(target.zoom);
+    lastDrawnMetricsRef.current = target;
+    drawCanvases(target, isInteractingRef.current);
   }, [
     applyOverlayTransform,
     drawCanvases,
