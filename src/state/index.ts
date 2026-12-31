@@ -19,6 +19,32 @@ export {
 } from './urlCodec';
 
 export {
+  BOTTOM_DOCK_MAX_RATIO,
+  BOTTOM_DOCK_MIN_PX,
+  BOTTOM_DOCK_PERSIST_MAX_PX,
+  computeEffectivePaneLayout,
+  getDefaultBottomDockHeight,
+  getDefaultRailWidth,
+  getDefaultSideDockWidth,
+  MAP_MIN_HEIGHT_PX,
+  MAP_MIN_WIDTH_PX,
+  MOBILE_BREAKPOINT_PX,
+  MOBILE_MAP_HEIGHT_PX,
+  NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX,
+  RAIL_EXPAND_PILL_BOX,
+  RAIL_MAX_PX,
+  RAIL_MIN_PX,
+  SIDE_DOCK_MAX_RATIO,
+  SIDE_DOCK_MIN_PX,
+  SIDE_DOCK_PERSIST_MAX_PX,
+  type EffectivePaneLayout,
+  type PaneBounds,
+  type PaneId,
+  type PaneLayoutInput,
+  type RailExpandPillBox,
+} from './paneLayout';
+
+export {
   clampOverlayOpacity,
   createPreferencesStorage,
   DEFAULT_BASEMAP_PREFS,
@@ -33,19 +59,23 @@ export {
   type PersistedPreferences,
   type PreferencesStorage,
   type StorageLike,
+  type StoredPreferences,
 } from './storage';
 
 export {
   selectActiveModel,
   selectActiveModelInfo,
   selectEffectiveBasemapBackend,
+  selectEffectivePaneLayout,
   selectForecastDate,
   selectIsHighSpread,
   selectIsScrubberDisabled,
   selectUrlState,
   type HighSpreadSelectorInput,
+  type PaneLayoutSelectorState,
   type ScrubberSelectorInput,
   type UrlSelectorInput,
+  type WorkspaceViewportMetrics,
 } from './selectors';
 
 export {

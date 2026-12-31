@@ -15,8 +15,25 @@ import type {
 import type { InspectorDockMode, InspectorViewId } from '../contracts/inspector';
 import { formatForecastDate, modelForDay } from '../domain/geo';
 import { isHighHcritSpread, isHighPfdSpread, isHighSpread } from '../domain/layers';
+import { computeEffectivePaneLayout, type EffectivePaneLayout } from './paneLayout';
 import type { PersistedBasemapPrefs } from './storage';
 import { DEFAULT_URL_POINT, type UrlPointTarget, type UrlState } from './urlCodec';
+
+export interface PaneLayoutSelectorState {
+  readonly inspectorOpen: boolean;
+  readonly inspectorDock: InspectorDockMode;
+  readonly railWidthPx: number | undefined;
+  readonly sideDockWidthPx: number | undefined;
+  readonly bottomDockHeightPx: number | undefined;
+  readonly railCollapsed: boolean;
+}
+
+export interface WorkspaceViewportMetrics {
+  readonly viewportWidth: number;
+  readonly viewportHeight?: number;
+  readonly workspaceWidth: number;
+  readonly workspaceHeight: number;
+}
 
 export interface ScrubberSelectorInput {
   readonly layer: SoaringLayer;
@@ -156,4 +173,22 @@ export function selectUrlState(state: UrlSelectorInput): UrlState {
     pt: state.selectedPoint ?? DEFAULT_URL_POINT,
     scenario: state.scenario,
   };
+}
+
+export function selectEffectivePaneLayout(
+  state: PaneLayoutSelectorState,
+  metrics: WorkspaceViewportMetrics,
+): EffectivePaneLayout {
+  return computeEffectivePaneLayout({
+    viewportWidth: metrics.viewportWidth,
+    viewportHeight: metrics.viewportHeight,
+    workspaceWidth: metrics.workspaceWidth,
+    workspaceHeight: metrics.workspaceHeight,
+    inspectorOpen: state.inspectorOpen,
+    inspectorDock: state.inspectorDock,
+    railWidthPx: state.railWidthPx,
+    sideDockWidthPx: state.sideDockWidthPx,
+    bottomDockHeightPx: state.bottomDockHeightPx,
+    railCollapsed: state.railCollapsed,
+  });
 }
