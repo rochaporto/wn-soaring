@@ -1,0 +1,659 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BasemapProvider, BasemapStyle, ViewportState } from '../../contracts/basemap';
+import type { Wf2Env } from '../../contracts/env';
+import type {
+  CycleManifest,
+  DataMode,
+  ForecastDataClient,
+  LayerGridRequest,
+  PointAnalysisRequest,
+  PointAnalysisResponse,
+  QuantizedLayerGrid,
+  TerrainElevationGrid,
+  ThemeMode,
+} from '../../contracts/forecast';
+import {
+  CANONICAL_AIRFIELDS,
+  DAYLIGHT_HOURS,
+  DOMAIN_BOUNDS,
+  isInsideDomain,
+} from '../../domain/geo';
+import { encodeLayerValue } from '../../domain/layers';
+import {
+  formatAltitudePair,
+  GLIDER_POLARS,
+  OD4_FORMULA_TOOLTIP,
+  SAMPLE_ATTRIBUTION,
+} from '../../domain/units';
+import {
+  createPreferencesStorage,
+  ForecastStoreProvider,
+  useForecastStore,
+  type ForecastStoreContextValue,
+} from '../../state';
+import {
+  PERF_MARK_CONTOUR_SETTLE_END,
+  PERF_MARK_CONTOUR_SETTLE_START,
+  PERF_MARK_PAN_FRAME,
+} from '../renderer/isoContourRenderer';
+import { computeViewportMetrics, latLngToScreen } from '../renderer/viewportMath';
+import { computeHudBoundingBoxes, computeHudLayout, rectsOverlap } from './hudLayout';
+import { IsoContourMapStage } from './IsoContourMapStage';
+import { SAFETY_DISCLAIMER_TEXT } from './MapAttributionFooter';
+
+interface NodeFsLike {
+  readdirSync(path: string): string[];
+  readFileSync(path: string, encoding: 'utf8'): string;
+}
+
+interface NodePathLike {
+  resolve(...segments: string[]): string;
+}
+
+interface NodeProcessLike {
+  cwd(): string;
+  getBuiltinModule(id: string): unknown;
+}
+
+const DEFAULT_ENV: Wf2Env = {
+  dataProvider: 'sample',
+  enableLiveTiles: false,
+  enableGmapsBasemap: false,
+};
+
+function makeFake2DContext(): CanvasRenderingContext2D {
+  return {
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+    putImageData: vi.fn(),
+    createImageData: (w: number, h: number) => ({
+      width: w,
+      height: h,
+      data: new Uint8ClampedArray(w * h * 4),
+    }),
+    save: vi.fn(),
+    restore: vi.fn(),
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+  } as unknown as CanvasRenderingContext2D;
+}
+
+function makeFakeBasemapProvider(options?: {
+  withTiles?: boolean;
+  available?: boolean;
+}): {
+  provider: BasemapProvider;
+  renderSpy: ReturnType<typeof vi.fn>;
+  tileUrlSpy: ReturnType<typeof vi.fn>;
+} {
+  const renderSpy = vi.fn(
+    (
+      _ctx: CanvasRenderingContext2D,
+      _viewport: ViewportState,
+      _style: BasemapStyle,
+      _theme: ThemeMode,
+    ) => {},
+  );
+  const tileUrlSpy = vi.fn((z: number, x: number, y: number, style: BasemapStyle) =>
+    options?.withTiles ? `https://tiles.example.test/${style}/${z}/${x}/${y}.png` : null,
+  );
+
+  const provider: BasemapProvider = {
+    id: options?.withTiles ? 'osm' : 'offline-relief',
+    label: options?.withTiles ? 'OpenStreetMap' : 'Offline Alpine Relief',
+    requiresNetwork: Boolean(options?.withTiles),
+    supportedStyles: ['terrain', 'roads', 'satellite'],
+    isAvailable: (env) => (options?.available !== undefined ? options.available : !options?.withTiles || env.enableLiveTiles),
+    render: renderSpy,
+    ...(options?.withTiles ? { getTileUrl: tileUrlSpy } : {}),
+  };
+
+  return { provider, renderSpy, tileUrlSpy };
+}
+
+function makeMockForecastClient(options?: {
+  mode?: DataMode;
+  hcritMslM?: number;
+  hsurfM?: number;
+}): ForecastDataClient {
+  const mode = options?.mode ?? 'sample';
+  const gridW = 24;
+  const gridH = 18;
+  const hsurfVal = options?.hsurfM ?? 1700;
+  const hcritVal = options?.hcritMslM ?? 3400;
+
+  const hsurfArr = new Uint16Array(gridW * gridH);
+  hsurfArr.fill(hsurfVal);
+
+  const manifest: CycleManifest = {
+    schema_version: 1,
+    data_mode: mode,
+    updated_utc: '2026-12-30T05:18:00Z',
+    models: {
+      'icon-ch1': {
+        init_time: '2026-12-30T03:00:00Z',
+        resolution_km: 1.0,
+        members: 11,
+        horizon_hours: 33,
+        stale: false,
+      },
+      'icon-ch2': {
+        init_time: '2026-12-30T00:00:00Z',
+        resolution_km: 2.1,
+        members: 21,
+        horizon_hours: 120,
+        stale: false,
+      },
+    },
+    airfields: CANONICAL_AIRFIELDS,
+    title: 'WF-2 Alpine Soaring Forecast',
+    source: 'Source: MeteoSwiss OGD (CC-BY)',
+    disclaimer: SAFETY_DISCLAIMER_TEXT,
+  };
+
+  const terrainGrid: TerrainElevationGrid = {
+    width: gridW,
+    height: gridH,
+    bounds: DOMAIN_BOUNDS,
+    hsurf_m: hsurfArr,
+  };
+
+  return {
+    mode,
+    async getLatestManifest(): Promise<CycleManifest> {
+      return manifest;
+    },
+    async getTerrainGrid(): Promise<TerrainElevationGrid> {
+      return terrainGrid;
+    },
+    async getLayerGrid(req: LayerGridRequest): Promise<QuantizedLayerGrid> {
+      const values = new Uint8Array(gridW * gridH);
+      let byte = 0;
+      if (req.layer === 'pfd') {
+        byte = encodeLayerValue('pfd', req.stat === 'spread' ? 160 : 620, req.stat);
+      } else if (req.layer === 'wstar') {
+        byte = encodeLayerValue('wstar', req.stat === 'spread' ? 1.0 : 2.8, req.stat);
+      } else if (req.layer === 'hcrit') {
+        byte = encodeLayerValue('hcrit', req.stat === 'spread' ? 650 : hcritVal, req.stat);
+      } else {
+        byte = encodeLayerValue('xc', req.stat === 'spread' ? 35 : 108, req.stat);
+      }
+      values.fill(byte);
+      return {
+        layer: req.layer,
+        stat: req.stat,
+        model: req.day === 0 ? 'icon-ch1' : 'icon-ch2',
+        day: req.day,
+        hour: req.hour,
+        polar: req.polar,
+        width: gridW,
+        height: gridH,
+        bounds: DOMAIN_BOUNDS,
+        values,
+        hsurf_m: hsurfArr,
+        maxValue: byte,
+      };
+    },
+    async getPointAnalysis(req: PointAnalysisRequest): Promise<PointAnalysisResponse> {
+      const inside = isInsideDomain(req.lat, req.lng, DOMAIN_BOUNDS);
+      const airfield = CANONICAL_AIRFIELDS.find(
+        (af) => Math.abs(af.lat - req.lat) < 0.05 && Math.abs(af.lng - req.lng) < 0.05,
+      );
+      const hsurf_m = airfield?.elev_m ?? hsurfVal;
+      const agl = Math.max(0, hcritVal - hsurf_m);
+      return {
+        lat: req.lat,
+        lng: req.lng,
+        hsurf_m,
+        inside_domain: inside,
+        model: req.day === 0 ? 'icon-ch1' : 'icon-ch2',
+        day: req.day,
+        ...(airfield ? { airfield } : {}),
+        attribution: SAMPLE_ATTRIBUTION,
+        disclaimer: SAFETY_DISCLAIMER_TEXT,
+        hours: DAYLIGHT_HOURS,
+        pfd_by_polar: {
+          club: { p10: 360, p50: 495, p90: 610 },
+          '15m': { p10: 420, p50: 570, p90: 690 },
+          '18m': { p10: 460, p50: 620, p90: 760 },
+          open: { p10: 520, p50: 700, p90: 850 },
+        },
+        wstar: DAYLIGHT_HOURS.map(() => 2.8),
+        hcrit_msl: DAYLIGHT_HOURS.map(() => hcritVal),
+        hcrit_agl: DAYLIGHT_HOURS.map(() => agl),
+        xc_by_polar: {
+          club: DAYLIGHT_HOURS.map(() => 86),
+          '15m': DAYLIGHT_HOURS.map(() => 99),
+          '18m': DAYLIGHT_HOURS.map(() => 108),
+          open: DAYLIGHT_HOURS.map(() => 122),
+        },
+        skewt_by_hour: {},
+      };
+    },
+  };
+}
+
+function StoreHarness({
+  onStore,
+}: {
+  readonly onStore: (store: ForecastStoreContextValue) => void;
+}) {
+  const store = useForecastStore();
+  onStore(store);
+  return null;
+}
+
+function renderStage(options?: {
+  client?: ForecastDataClient;
+  basemapProvider?: BasemapProvider;
+  env?: Wf2Env;
+  initialSearch?: string;
+  settleDelayMs?: number;
+  width?: number;
+  height?: number;
+}) {
+  let latestStore: ForecastStoreContextValue | null = null;
+  const storage = createPreferencesStorage(null);
+  const client = options?.client ?? makeMockForecastClient();
+  const fakeBase = makeFakeBasemapProvider();
+  const basemapProvider = options?.basemapProvider ?? fakeBase.provider;
+  const env = options?.env ?? DEFAULT_ENV;
+
+  const result = render(
+    <ForecastStoreProvider
+      client={client}
+      env={env}
+      storage={storage}
+      initialSearch={options?.initialSearch ?? ''}
+    >
+      <StoreHarness
+        onStore={(s) => {
+          latestStore = s;
+        }}
+      />
+      <IsoContourMapStage
+        basemapProvider={basemapProvider}
+        settleDelayMs={options?.settleDelayMs ?? 90}
+        defaultWidth={options?.width ?? 960}
+        defaultHeight={options?.height ?? 640}
+      />
+    </ForecastStoreProvider>,
+  );
+
+  return {
+    ...result,
+    getStore: () => {
+      if (!latestStore) throw new Error('Store not initialized');
+      return latestStore;
+    },
+    fakeBase,
+  };
+}
+
+describe('IsoContourMapStage & single-owner Map HUD', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => makeFake2DContext());
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('enforces strict import isolation: zero imports from src/data/ or src/map/basemap/', () => {
+    const proc = (globalThis as { process?: NodeProcessLike }).process;
+    const fs = proc?.getBuiltinModule('node:fs') as NodeFsLike | undefined;
+    const path = proc?.getBuiltinModule('node:path') as NodePathLike | undefined;
+    if (!proc || !fs || !path) {
+      throw new Error('Expected Node.js runtime with process.getBuiltinModule');
+    }
+
+    const dirs = [
+      path.resolve(proc.cwd(), 'src/map/renderer'),
+      path.resolve(proc.cwd(), 'src/map/stage'),
+    ];
+    const forbiddenRe = /from\s+['"][^'"]*(?:\/data\/|\/map\/basemap\/|src\/data|src\/map\/basemap)/;
+
+    for (const dir of dirs) {
+      const entries = fs.readdirSync(dir);
+      for (const file of entries) {
+        if (!file.endsWith('.ts') && !file.endsWith('.tsx')) continue;
+        const content = fs.readFileSync(path.resolve(dir, file), 'utf8');
+        expect(content, `${file} must not import from src/data/ or src/map/basemap/`).not.toMatch(
+          forbiddenRe,
+        );
+      }
+    }
+  });
+
+  it('renders canonical airfield markers + localPins and supports click-to-inspect selection', async () => {
+    const { getStore, fakeBase } = renderStage();
+
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+      expect(getStore().state.selectedAnalysis).not.toBeNull();
+    });
+
+    // BasemapProvider render invoked strictly via BasemapProvider contract
+    expect(fakeBase.renderSpy).toHaveBeenCalled();
+
+    // All 7 canonical airfields rendered
+    for (const af of CANONICAL_AIRFIELDS) {
+      expect(screen.getByTestId(`airfield-marker-${af.id}`)).toBeTruthy();
+    }
+
+    // Add a custom local pin via store and verify it renders and selects on click
+    act(() => {
+      getStore().actions.addLocalPin({
+        id: 'pin-engadin',
+        label: 'Maloja Ridge',
+        lat: 46.4,
+        lng: 9.7,
+      });
+    });
+
+    const pinBtn = screen.getByTestId('local-pin-marker-pin-engadin');
+    expect(pinBtn.textContent).toContain('Maloja Ridge');
+
+    fireEvent.click(pinBtn);
+    await waitFor(() => {
+      expect(getStore().state.selectedPoint?.kind).toBe('coords');
+      expect(getStore().state.selectedPoint?.lat).toBeCloseTo(46.4, 3);
+      expect(getStore().state.selectedPoint?.lng).toBeCloseTo(9.7, 3);
+    });
+    expect(screen.getByTestId('selected-coords-reticle')).toBeTruthy();
+
+    // Clicking an airfield marker selects that airfield
+    fireEvent.click(screen.getByTestId('airfield-marker-LOWI'));
+    await waitFor(() => {
+      const sel = getStore().state.selectedPoint;
+      expect(sel?.kind).toBe('airfield');
+      if (sel && sel.kind === 'airfield') {
+        expect(sel.id).toBe('LOWI');
+      }
+    });
+
+    // Clicking directly on the map interaction surface selects coordinates
+    const surface = screen.getByTestId('map-interaction-surface');
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 1, clientX: 480, clientY: 320 });
+    fireEvent.pointerUp(surface, { button: 0, pointerId: 1, clientX: 480, clientY: 320 });
+    await waitFor(() => {
+      expect(getStore().state.selectedPoint?.kind).toBe('coords');
+    });
+  });
+
+  it('shows both MSL and AGL in hover readout for hcrit and flags < 300 m AGL cutout (zero drift vs units.ts)', async () => {
+    // High alpine terrain 2,500 m with hcrit 2,750 m MSL => 250 m AGL (< 300 m cutout!)
+    const client = makeMockForecastClient({ hcritMslM: 2750, hsurfM: 2500 });
+    const { getStore } = renderStage({
+      client,
+      initialSearch: '?layer=hcrit&stat=p50',
+    });
+
+    await waitFor(() => {
+      expect(getStore().state.layerGrid?.layer).toBe('hcrit');
+    });
+
+    // Hover over the center of the map
+    const surface = screen.getByTestId('map-interaction-surface');
+    fireEvent.pointerMove(surface, { clientX: 480, clientY: 320 });
+
+    await waitFor(() => {
+      expect(getStore().state.hoveredPoint).not.toBeNull();
+    });
+
+    const hoverValue = screen.getByTestId('hover-active-value').textContent ?? '';
+    expect(hoverValue).toBe(formatAltitudePair(2750, 250, 'metric'));
+    expect(hoverValue).toContain('MSL');
+    expect(hoverValue).toContain('AGL');
+    expect(screen.getByTestId('hover-cutoff-note').textContent).toContain('300 m AGL');
+
+    // Switching to aviation units updates MSL + AGL to ft via units.ts SSOT
+    act(() => {
+      getStore().actions.setUnits('aviation');
+    });
+    expect(screen.getByTestId('hover-active-value').textContent).toBe(
+      formatAltitudePair(2750, 250, 'aviation'),
+    );
+  });
+
+  it('displays active polar label on PFD and XC hover readout and legend', async () => {
+    const { getStore } = renderStage({ initialSearch: '?layer=pfd&polar=club' });
+
+    await waitFor(() => {
+      expect(getStore().state.selectedAnalysis).not.toBeNull();
+    });
+
+    const hover = screen.getByTestId('map-hover-readout');
+    expect(hover.textContent).toContain(GLIDER_POLARS.club.label);
+    expect(screen.getByTestId('legend-context-label').textContent).toBe(GLIDER_POLARS.club.shortLabel);
+
+    act(() => {
+      getStore().actions.setPolar('open');
+      getStore().actions.setLayer('xc');
+    });
+
+    await waitFor(() => {
+      expect(getStore().state.layerGrid?.layer).toBe('xc');
+    });
+
+    const surface = screen.getByTestId('map-interaction-surface');
+    fireEvent.pointerMove(surface, { clientX: 480, clientY: 320 });
+    expect(screen.getByTestId('map-hover-readout').textContent).toContain(GLIDER_POLARS.open.label);
+    expect(screen.getByTestId('legend-context-label').textContent).toBe(GLIDER_POLARS.open.shortLabel);
+  });
+
+  it('shifts legend and zoom controls cleanly above Bottom Inspector dock with zero overlap', async () => {
+    // Pure layout geometry verification across key desktop/tablet/mobile dimensions
+    const sizes = [
+      { w: 1280, h: 454 }, // 1280x800 with Bottom dock open
+      { w: 1920, h: 668 }, // 1920x1080 with Bottom dock open
+      { w: 1024, h: 440 }, // Tablet with Bottom dock open
+      { w: 720, h: 430 },  // Mobile stage height
+    ];
+
+    for (const { w, h } of sizes) {
+      const sideLayout = computeHudLayout({
+        stageWidth: w,
+        stageHeight: h,
+        inspectorOpen: true,
+        inspectorDock: 'side',
+      });
+      const bottomLayout = computeHudLayout({
+        stageWidth: w,
+        stageHeight: h,
+        inspectorOpen: true,
+        inspectorDock: 'bottom',
+      });
+
+      const bottomBoxes = computeHudBoundingBoxes(w, h, bottomLayout);
+      expect(rectsOverlap(bottomBoxes.legend, bottomBoxes.zoomControls)).toBe(false);
+      expect(rectsOverlap(bottomBoxes.attribution, bottomBoxes.zoomControls)).toBe(false);
+      expect(rectsOverlap(bottomBoxes.legend, bottomBoxes.hoverCard)).toBe(false);
+      expect(bottomLayout.zoomBottomPx).toBeGreaterThan(sideLayout.zoomBottomPx);
+      expect(bottomLayout.legendRightPx).toBeGreaterThan(12);
+    }
+
+    // Rendered DOM verification on dock switch side -> bottom
+    const { getStore } = renderStage({ width: 960, height: 640 });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    const legendSide = screen.getByTestId('map-legend');
+    const zoomSide = screen.getByTestId('map-zoom-controls');
+    const sideLegendRight = Number.parseFloat(legendSide.style.right);
+    const sideZoomBottom = Number.parseFloat(zoomSide.style.bottom);
+    expect(legendSide.getAttribute('data-dock-layout')).toBe('side');
+
+    act(() => {
+      getStore().actions.setInspectorDock('bottom');
+    });
+
+    const legendBottom = screen.getByTestId('map-legend');
+    const zoomBottom = screen.getByTestId('map-zoom-controls');
+    expect(legendBottom.getAttribute('data-dock-layout')).toBe('bottom');
+    expect(zoomBottom.getAttribute('data-dock-layout')).toBe('bottom');
+    expect(Number.parseFloat(legendBottom.style.right)).toBeGreaterThan(sideLegendRight);
+    expect(Number.parseFloat(zoomBottom.style.bottom)).toBeGreaterThan(sideZoomBottom);
+  });
+
+  it('emits wf2:pan-frame on wheel zoom and wf2:contour-settle-start/end after settle, updating zX.X pill', async () => {
+    const { getStore } = renderStage({ settleDelayMs: 60 });
+
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const markSpy = vi.spyOn(performance, 'mark');
+
+    const pill = screen.getByTestId('zoom-level-pill');
+    expect(pill.textContent).toBe('z7.0');
+
+    const surface = screen.getByTestId('map-interaction-surface');
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 520, clientY: 300 });
+
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_PAN_FRAME);
+    expect(Number.parseFloat(pill.textContent!.slice(1))).toBeGreaterThan(7.0);
+    expect(markSpy).not.toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_START);
+
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_START);
+    expect(markSpy).toHaveBeenCalledWith(PERF_MARK_CONTOUR_SETTLE_END);
+
+    // Zoom controls (+, −, reset ⌖)
+    const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' });
+    const resetBtn = screen.getByRole('button', { name: 'Reset map view' });
+    fireEvent.click(zoomInBtn);
+    expect(Number.parseFloat(pill.textContent!.slice(1))).toBeGreaterThan(7.5);
+
+    fireEvent.click(resetBtn);
+    expect(pill.textContent).toBe('z7.0');
+
+    // Keyboard shortcuts (+, -, 0)
+    const stageEl = screen.getByTestId('iso-contour-map-stage');
+    fireEvent.keyDown(stageEl, { key: '+' });
+    expect(pill.textContent).toBe('z7.5');
+    fireEvent.keyDown(stageEl, { key: '-' });
+    expect(pill.textContent).toBe('z7.0');
+    fireEvent.keyDown(stageEl, { key: '+' });
+    fireEvent.keyDown(stageEl, { key: '0' });
+    expect(pill.textContent).toBe('z7.0');
+
+    // Extreme drag pan clamps cleanly without drifting into grey voids
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 2, clientX: 400, clientY: 300 });
+    fireEvent.pointerMove(surface, { button: 0, pointerId: 2, clientX: 400 + 20000, clientY: 300 + 20000 });
+    fireEvent.pointerUp(surface, { button: 0, pointerId: 2, clientX: 400 + 20000, clientY: 300 + 20000 });
+
+    const clampedMetrics = computeViewportMetrics({
+      centerLat: getStore().state.centerLat,
+      centerLng: getStore().state.centerLng,
+      zoom: getStore().state.zoom,
+      width: 960,
+      height: 640,
+    });
+    expect(clampedMetrics.mosaicLeft).toBeLessThanOrEqual(0);
+    expect(clampedMetrics.mosaicTop).toBeLessThanOrEqual(0);
+    expect(clampedMetrics.mosaicLeft + clampedMetrics.mosaicWidth).toBeGreaterThanOrEqual(960);
+    expect(clampedMetrics.mosaicTop + clampedMetrics.mosaicHeight).toBeGreaterThanOrEqual(640);
+    // Airfields remain within finite screen coordinates
+    const lszsPos = latLngToScreen(CANONICAL_AIRFIELDS[0]!.lat, CANONICAL_AIRFIELDS[0]!.lng, clampedMetrics);
+    expect(Number.isFinite(lszsPos.x)).toBe(true);
+    expect(Number.isFinite(lszsPos.y)).toBe(true);
+  });
+
+  it('detects outside-domain selected points and renders outside-domain feedback', async () => {
+    const { getStore } = renderStage();
+
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    act(() => {
+      getStore().actions.selectCoords(35.0, 25.0);
+    });
+
+    await waitFor(() => {
+      expect(getStore().state.outsideDomain).toBe(true);
+    });
+
+    expect(screen.getByTestId('outside-domain-banner').textContent).toContain('Outside ICON-CH domain');
+    expect(screen.getByTestId('map-hover-readout').textContent).toContain('Outside ICON-CH domain');
+  });
+
+  it('renders sample badge, safety disclaimer, OD-4 tooltip, opacity slider, CVD toggle, and optional tiles', async () => {
+    const { getStore } = renderStage();
+
+    await waitFor(() => {
+      expect(getStore().state.manifest).not.toBeNull();
+    });
+
+    // Attribution footer assertions in sample mode
+    expect(screen.getByTestId('sample-mode-badge').textContent).toBe(SAMPLE_ATTRIBUTION);
+    expect(screen.getByTestId('map-attribution-footer').textContent).toContain(SAFETY_DISCLAIMER_TEXT);
+
+    // OD-4 BL-wind / LCL formula tooltip
+    const od4Btn = screen.getByTestId('od4-tooltip-trigger');
+    expect(screen.queryByTestId('od4-tooltip-content')).toBeNull();
+    fireEvent.click(od4Btn);
+    expect(screen.getByTestId('od4-tooltip-content').textContent).toBe(OD4_FORMULA_TOOLTIP);
+
+    // Opacity slider (30..95%) + CVD toggle + multiply blend
+    const overlayCanvas = screen.getByTestId('overlay-canvas');
+    expect(overlayCanvas.getAttribute('data-blend-mode')).toBe('multiply');
+    expect(overlayCanvas.style.opacity).toBe('0.78');
+
+    fireEvent.change(screen.getByLabelText('Overlay opacity'), { target: { value: '55' } });
+    expect(screen.getByTestId('opacity-value').textContent).toBe('55%');
+    expect(overlayCanvas.style.opacity).toBe('0.55');
+
+    fireEvent.click(screen.getByLabelText('Colorblind-safe ramp'));
+    expect(getStore().state.basemapLayout.cvdSafe).toBe(true);
+
+    // Dark theme disables multiply blend; spread stat shows Spread badge; boundary & labels render vector SVG
+    act(() => {
+      getStore().actions.setTheme('dark');
+      getStore().actions.setStat('spread');
+      getStore().actions.setBasemapLayout({ showBoundary: true, showLabels: true });
+    });
+    expect(screen.getByTestId('overlay-canvas').getAttribute('data-blend-mode')).toBe('normal');
+    expect(screen.getByTestId('legend-spread-badge').textContent).toContain('Spread (p90 − p10)');
+    expect(screen.getByTestId('map-vector-layer')).toBeTruthy();
+
+    cleanup();
+
+    // Unavailable tile provider renders zero tile images (offline CSP hygiene)
+    const offlineTileBase = makeFakeBasemapProvider({ withTiles: true, available: false });
+    renderStage({
+      basemapProvider: offlineTileBase.provider,
+      env: DEFAULT_ENV,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('map-attribution-footer')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('basemap-tiles-layer')).toBeNull();
+
+    cleanup();
+
+    // HTTP mode omits sample badge, and enabled tile provider renders slippy tiles
+    const httpClient = makeMockForecastClient({ mode: 'http' });
+    const tileBase = makeFakeBasemapProvider({ withTiles: true, available: true });
+    renderStage({
+      client: httpClient,
+      basemapProvider: tileBase.provider,
+      env: { dataProvider: 'http', enableLiveTiles: true, enableGmapsBasemap: false },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('map-attribution-footer')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('sample-mode-badge')).toBeNull();
+    expect(screen.getByTestId('basemap-tiles-layer').querySelectorAll('img').length).toBeGreaterThan(0);
+  });
+});

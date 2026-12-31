@@ -1,0 +1,492 @@
+/* Single-owner styles for IsoContourMapStage and Map HUD overlays.
+ * Uses design tokens from src/styles/tokens.css for Light (Sunlit) and Dark WCAG AA parity.
+ */
+
+.wf2-map-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 300px;
+  background: var(--bg-map, #dde6ee);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.wf2-basemap-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: var(--z-basemap-fallback, 1);
+}
+
+.wf2-basemap-tiles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: var(--z-basemap-tiles, 2);
+}
+
+[data-theme="dark"] .wf2-basemap-tiles--light-tiles {
+  filter: invert(0.9) hue-rotate(180deg) saturate(0.75) brightness(0.88) contrast(0.96);
+}
+
+[data-theme="dark"] .wf2-basemap-tiles--satellite {
+  filter: brightness(0.78) contrast(1.06);
+}
+
+.wf2-basemap-tile-img {
+  position: absolute;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+.wf2-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: var(--z-overlay-canvas, 3);
+}
+
+.wf2-overlay-canvas--multiply {
+  mix-blend-mode: multiply;
+}
+
+.wf2-interaction-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: var(--z-interaction-canvas, 4);
+  cursor: grab;
+  touch-action: none;
+}
+
+.wf2-interaction-surface--dragging {
+  cursor: grabbing;
+}
+
+.wf2-vector-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: var(--z-interaction-canvas, 4);
+}
+
+.wf2-markers-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: calc(var(--z-interaction-canvas, 4) + 1);
+}
+
+.wf2-map-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 4px;
+  border-radius: var(--radius-pill, 9999px);
+  border: 1.5px solid var(--fg-primary, #0f172a);
+  background: var(--surface-card, #ffffff);
+  color: var(--fg-primary, #0f172a);
+  font-size: var(--text-xs, 11px);
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.08));
+  transition: transform var(--transition-fast, 120ms ease), border-color var(--transition-fast, 120ms ease);
+  white-space: nowrap;
+}
+
+.wf2-map-marker:hover {
+  transform: translate(-50%, -50%) scale(1.06);
+  z-index: 2;
+}
+
+.wf2-map-marker--selected {
+  background: var(--accent-primary, #1d4ed8);
+  color: var(--accent-fg, #ffffff);
+  border-color: var(--surface-card, #ffffff);
+  font-weight: 700;
+  z-index: 3;
+}
+
+.wf2-map-marker--pin {
+  border-color: var(--warn-fg, #92400e);
+  background: var(--warn-bg, #fef3c7);
+  color: var(--warn-fg, #92400e);
+}
+
+.wf2-map-marker--pin.wf2-map-marker--selected {
+  background: var(--accent-primary, #1d4ed8);
+  color: var(--accent-fg, #ffffff);
+  border-color: var(--surface-card, #ffffff);
+}
+
+.wf2-map-marker-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.wf2-selected-coords-reticle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2.5px solid var(--accent-primary, #1d4ed8);
+  background: var(--surface-card, #ffffff);
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.35);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Hover Readout Tooltip */
+.wf2-hover-card {
+  position: absolute;
+  min-width: 224px;
+  max-width: 290px;
+  background: var(--surface-card, #ffffff);
+  color: var(--fg-primary, #0f172a);
+  border: 1px solid var(--border-default, #cbd5e1);
+  border-radius: var(--radius-md, 8px);
+  padding: 8px 11px;
+  box-shadow: var(--shadow-md, 0 4px 16px rgba(15, 23, 42, 0.08));
+  pointer-events: none;
+  z-index: var(--z-map-float, 15);
+}
+
+.wf2-hover-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  font-size: var(--text-sm, 12px);
+}
+
+.wf2-hover-elev {
+  font-weight: 600;
+  color: var(--fg-muted, #475569);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wf2-hover-coords {
+  font-size: var(--text-xs, 11px);
+  color: var(--fg-muted, #475569);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 5px;
+}
+
+.wf2-hover-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wf2-hover-key {
+  color: var(--fg-muted, #475569);
+}
+
+.wf2-hover-val {
+  font-weight: 700;
+  text-align: right;
+  color: var(--fg-primary, #0f172a);
+}
+
+.wf2-hover-note {
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--warn-fg, #92400e);
+  background: var(--warn-bg, #fef3c7);
+  border: 1px solid var(--warn-border, rgba(146, 64, 14, 0.32));
+  border-radius: var(--radius-sm, 6px);
+  padding: 3px 6px;
+}
+
+/* Color-Ramp Legend */
+.wf2-legend-card {
+  position: absolute;
+  background: var(--surface-card, #ffffff);
+  color: var(--fg-primary, #0f172a);
+  border: 1px solid var(--border-default, #cbd5e1);
+  border-radius: var(--radius-md, 8px);
+  padding: 9px 10px;
+  box-shadow: var(--shadow-md, 0 4px 16px rgba(15, 23, 42, 0.08));
+  z-index: var(--z-map-float, 15);
+  transition: right var(--transition-base, 160ms ease);
+}
+
+.wf2-legend-card--compact {
+  padding: 7px 9px;
+}
+
+.wf2-legend-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-weight: 700;
+  font-size: 11.5px;
+  margin-bottom: 6px;
+}
+
+.wf2-legend-sub {
+  font-weight: 600;
+  color: var(--fg-muted, #475569);
+  font-size: 10.5px;
+}
+
+.wf2-legend-spread-badge {
+  display: inline-block;
+  margin-bottom: 5px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--accent-soft, rgba(29, 78, 216, 0.12));
+  color: var(--accent-primary, #1d4ed8);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.wf2-legend-swatches {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wf2-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs, 11px);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf2-swatch-box {
+  width: 16px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid var(--border-swatch, rgba(15, 23, 42, 0.18));
+  flex-shrink: 0;
+}
+
+.wf2-swatch-box--cutoff {
+  background-image:
+    linear-gradient(45deg, var(--surface-subtle, #eaeef4) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--surface-subtle, #eaeef4) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--surface-subtle, #eaeef4) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--surface-subtle, #eaeef4) 75%);
+  background-size: 6px 6px;
+  background-position: 0 0, 0 3px, 3px -3px, -3px 0;
+}
+
+.wf2-legend-actions {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle, #e2e8f0);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wf2-mini-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs, 11px);
+  color: var(--fg-muted, #475569);
+  cursor: pointer;
+}
+
+.wf2-opacity-control {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--text-xs, 11px);
+  color: var(--fg-muted, #475569);
+}
+
+.wf2-opacity-row {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.wf2-opacity-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent-primary, #1d4ed8);
+}
+
+/* Zoom Controls */
+.wf2-map-zoom-controls {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-card, #ffffff);
+  border: 1px solid var(--border-default, #cbd5e1);
+  border-radius: var(--radius-md, 8px);
+  box-shadow: var(--shadow-md, 0 4px 16px rgba(15, 23, 42, 0.08));
+  overflow: hidden;
+  z-index: var(--z-map-controls, 18);
+  transition: bottom var(--transition-base, 160ms ease);
+}
+
+.wf2-zoom-btn {
+  width: var(--zoom-btn-size, 34px);
+  height: var(--zoom-btn-size, 34px);
+  border: 0;
+  border-bottom: 1px solid var(--border-default, #cbd5e1);
+  background: var(--surface-card, #ffffff);
+  color: var(--fg-primary, #0f172a);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wf2-zoom-btn:last-child {
+  border-bottom: 0;
+}
+
+.wf2-zoom-btn:hover:not(:disabled) {
+  background: var(--surface-hover, #e2e8f0);
+}
+
+.wf2-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wf2-zoom-level-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--fg-muted, #475569);
+  text-align: center;
+  padding: 3px 2px;
+  border-bottom: 1px solid var(--border-default, #cbd5e1);
+  background: var(--surface-subtle, #eaeef4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Attribution & Safety Footer */
+.wf2-attribution-footer {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: var(--surface-card, #ffffff);
+  color: var(--fg-muted, #475569);
+  border: 1px solid var(--border-default, #cbd5e1);
+  border-radius: var(--radius-sm, 6px);
+  padding: 4px 9px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  box-shadow: var(--shadow-md, 0 4px 16px rgba(15, 23, 42, 0.08));
+  z-index: var(--z-attribution, 17);
+  transition: bottom var(--transition-base, 160ms ease);
+}
+
+.wf2-attribution-footer strong {
+  color: var(--fg-primary, #0f172a);
+}
+
+.wf2-sample-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--warn-bg, #fef3c7);
+  color: var(--warn-fg, #92400e);
+  border: 1px solid var(--warn-border, rgba(146, 64, 14, 0.32));
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.wf2-od4-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wf2-od4-trigger {
+  border: 1px solid var(--border-default, #cbd5e1);
+  background: var(--surface-subtle, #eaeef4);
+  color: var(--fg-primary, #0f172a);
+  border-radius: var(--radius-sm, 6px);
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wf2-od4-trigger:hover {
+  background: var(--surface-hover, #e2e8f0);
+}
+
+.wf2-od4-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 280px;
+  background: var(--surface-elevated, #ffffff);
+  color: var(--fg-primary, #0f172a);
+  border: 1px solid var(--border-default, #cbd5e1);
+  border-radius: var(--radius-md, 8px);
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-md, 0 4px 16px rgba(15, 23, 42, 0.08));
+  z-index: var(--z-popover, 24);
+}
+
+/* Outside-Domain Status Banner Pill */
+.wf2-outside-domain-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--warn-bg, #fef3c7);
+  color: var(--warn-fg, #92400e);
+  border: 1px solid var(--warn-border, rgba(146, 64, 14, 0.32));
+  border-radius: var(--radius-pill, 9999px);
+  padding: 4px 12px;
+  font-size: var(--text-xs, 11px);
+  font-weight: 700;
+  box-shadow: var(--shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.08));
+  z-index: var(--z-map-float, 15);
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .wf2-map-stage {
+    min-height: var(--map-mobile-height, 430px);
+  }
+  .wf2-attribution-footer {
+    font-size: 10px;
+  }
+}

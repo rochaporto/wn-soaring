@@ -1,0 +1,750 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from 'react';
+import type { BasemapProvider, BasemapStyle, ViewportState } from '../../contracts/basemap';
+import {
+  CANONICAL_AIRFIELDS,
+  DOMAIN_BOUNDS,
+  DOMAIN_CENTER,
+} from '../../domain/geo';
+import { selectActiveModel, useForecastStore } from '../../state';
+import {
+  createIsoContourRenderer,
+  normalizeOverlayOpacity,
+  SETTLE_DELAY_MS,
+  shouldUseMultiplyBlend,
+  type IsoContourRenderer,
+} from '../renderer/isoContourRenderer';
+import {
+  computeViewportMetrics,
+  computeVisibleTiles,
+  DEFAULT_MAP_ZOOM,
+  latLngToScreen,
+  panViewportByPixels,
+  screenToLatLng,
+  toViewportState,
+  ZOOM_BUTTON_STEP,
+  zoomViewportAtCursor,
+  type ViewportMetrics,
+} from '../renderer/viewportMath';
+import { computeHudLayout } from './hudLayout';
+import { MapAttributionFooter } from './MapAttributionFooter';
+import { MapHoverReadout } from './MapHoverReadout';
+import { MapLegend } from './MapLegend';
+import { MapZoomControls } from './MapZoomControls';
+import './MapStage.css';
+
+export interface IsoContourMapStageProps {
+  readonly basemapProvider: BasemapProvider;
+  readonly className?: string;
+  readonly settleDelayMs?: number;
+  readonly defaultWidth?: number;
+  readonly defaultHeight?: number;
+}
+
+const REFERENCE_CITIES: readonly { readonly name: string; readonly lat: number; readonly lng: number }[] = [
+  { name: 'Zurich', lat: 47.37, lng: 8.54 },
+  { name: 'Bern', lat: 46.95, lng: 7.45 },
+  { name: 'Geneva', lat: 46.2, lng: 6.14 },
+  { name: 'Basel', lat: 47.56, lng: 7.59 },
+  { name: 'Munich', lat: 48.14, lng: 11.58 },
+  { name: 'Innsbruck', lat: 47.26, lng: 11.4 },
+  { name: 'Milan', lat: 45.46, lng: 9.19 },
+  { name: 'Bolzano', lat: 46.5, lng: 11.35 },
+];
+
+const DRAG_THRESHOLD_PX = 4;
+const WHEEL_ZOOM_SENSITIVITY = 0.0025;
+const MAX_WHEEL_DELTA_Z = 0.6;
+
+interface DragSession {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  lastX: number;
+  lastY: number;
+  moved: boolean;
+}
+
+function getSafe2DContext(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
+  if (!canvas) return null;
+  try {
+    return canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+}
+
+export function IsoContourMapStage({
+  basemapProvider,
+  className,
+  settleDelayMs = SETTLE_DELAY_MS,
+  defaultWidth = 960,
+  defaultHeight = 640,
+}: IsoContourMapStageProps) {
+  const { state, actions } = useForecastStore();
+
+  const stageRef = useRef<HTMLElement | null>(null);
+  const basemapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<IsoContourRenderer | null>(null);
+  const isInteractingRef = useRef<boolean>(false);
+  const lastDrawnMetricsRef = useRef<ViewportMetrics | null>(null);
+  const dragRef = useRef<DragSession | null>(null);
+
+  const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>(() => ({
+    width: Math.max(320, defaultWidth),
+    height: Math.max(300, defaultHeight),
+  }));
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
+  if (rendererRef.current === null) {
+    rendererRef.current = createIsoContourRenderer();
+  }
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    return () => {
+      renderer?.dispose();
+    };
+  }, []);
+
+  // Track stage container size via ResizeObserver when available.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nextW = Math.round(rect.width);
+        const nextH = Math.round(rect.height);
+        setStageSize((prev) => (prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }));
+      }
+    };
+
+    measure();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    return undefined;
+  }, []);
+
+  const activeBounds = state.layerGrid?.bounds ?? DOMAIN_BOUNDS;
+
+  const effectiveStyle: BasemapStyle = useMemo(() => {
+    if (basemapProvider.supportedStyles.includes(state.basemapLayout.style)) {
+      return state.basemapLayout.style;
+    }
+    return basemapProvider.supportedStyles[0] ?? 'terrain';
+  }, [basemapProvider.supportedStyles, state.basemapLayout.style]);
+
+  const metrics: ViewportMetrics = useMemo(
+    () =>
+      computeViewportMetrics(
+        {
+          centerLat: state.centerLat,
+          centerLng: state.centerLng,
+          zoom: state.zoom,
+          width: stageSize.width,
+          height: stageSize.height,
+        },
+        activeBounds,
+      ),
+    [state.centerLat, state.centerLng, state.zoom, stageSize.width, stageSize.height, activeBounds],
+  );
+
+  const metricsRef = useRef<ViewportMetrics>(metrics);
+  metricsRef.current = metrics;
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const effectiveStyleRef = useRef(effectiveStyle);
+  effectiveStyleRef.current = effectiveStyle;
+
+  const basemapProviderRef = useRef(basemapProvider);
+  basemapProviderRef.current = basemapProvider;
+
+  const hudLayout = useMemo(
+    () =>
+      computeHudLayout({
+        stageWidth: stageSize.width,
+        stageHeight: stageSize.height,
+        inspectorOpen: state.inspectorOpen,
+        inspectorDock: state.inspectorDock,
+      }),
+    [stageSize.width, stageSize.height, state.inspectorOpen, state.inspectorDock],
+  );
+
+  const drawCanvases = useCallback((targetMetrics: ViewportMetrics, interactive: boolean) => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+
+    const current = stateRef.current;
+    const provider = basemapProviderRef.current;
+    const style = effectiveStyleRef.current;
+    const w = Math.max(1, Math.round(targetMetrics.width));
+    const h = Math.max(1, Math.round(targetMetrics.height));
+
+    const basemapCanvas = basemapCanvasRef.current;
+    if (basemapCanvas) {
+      if (basemapCanvas.width !== w || basemapCanvas.height !== h) {
+        basemapCanvas.width = w;
+        basemapCanvas.height = h;
+      }
+      const basemapCtx = getSafe2DContext(basemapCanvas);
+      if (basemapCtx && typeof provider.render === 'function') {
+        basemapCtx.clearRect(0, 0, w, h);
+        provider.render(basemapCtx, toViewportState(targetMetrics), style, current.theme);
+      }
+    }
+
+    const overlayCanvas = overlayCanvasRef.current;
+    if (overlayCanvas) {
+      if (overlayCanvas.width !== w || overlayCanvas.height !== h) {
+        overlayCanvas.width = w;
+        overlayCanvas.height = h;
+      }
+      const overlayCtx = getSafe2DContext(overlayCanvas);
+      if (overlayCtx) {
+        renderer.renderFrame(overlayCtx, current.layerGrid, targetMetrics, {
+          interactive,
+          cvd: current.basemapLayout.cvdSafe,
+          terrainGrid: current.terrainGrid,
+          isEmptyScenario: current.scenario === 'empty',
+        });
+      }
+    }
+  }, []);
+
+  // Re-render canvases when grid, viewport, theme, style, CVD, or provider changes.
+  useEffect(() => {
+    const last = lastDrawnMetricsRef.current;
+    if (
+      isInteractingRef.current &&
+      last !== null &&
+      Math.abs(last.zoom - metrics.zoom) < 1e-6 &&
+      Math.abs(last.centerLat - metrics.centerLat) < 1e-6 &&
+      Math.abs(last.centerLng - metrics.centerLng) < 1e-6 &&
+      last.width === metrics.width &&
+      last.height === metrics.height
+    ) {
+      return;
+    }
+    lastDrawnMetricsRef.current = metrics;
+    drawCanvases(metrics, isInteractingRef.current);
+  }, [
+    drawCanvases,
+    metrics,
+    basemapProvider,
+    effectiveStyle,
+    state.theme,
+    state.layerGrid,
+    state.terrainGrid,
+    state.basemapLayout.cvdSafe,
+    state.scenario,
+  ]);
+
+  const commitInteractiveViewport = useCallback(
+    (nextMetrics: ViewportMetrics) => {
+      metricsRef.current = nextMetrics;
+      lastDrawnMetricsRef.current = nextMetrics;
+      isInteractingRef.current = true;
+      drawCanvases(nextMetrics, true);
+
+      actions.setViewport({
+        zoom: nextMetrics.zoom,
+        centerLat: nextMetrics.centerLat,
+        centerLng: nextMetrics.centerLng,
+      });
+
+      rendererRef.current?.scheduleSettle(() => {
+        isInteractingRef.current = false;
+        lastDrawnMetricsRef.current = metricsRef.current;
+        drawCanvases(metricsRef.current, false);
+      }, settleDelayMs);
+    },
+    [actions, drawCanvases, settleDelayMs],
+  );
+
+  const handleZoomStep = useCallback(
+    (deltaZ: number) => {
+      const m = metricsRef.current;
+      const vp: ViewportState = toViewportState(m);
+      const next = zoomViewportAtCursor(vp, m.zoom + deltaZ, m.width * 0.5, m.height * 0.5, m.bounds);
+      commitInteractiveViewport(next);
+    },
+    [commitInteractiveViewport],
+  );
+
+  const handleResetView = useCallback(() => {
+    const m = metricsRef.current;
+    const next = computeViewportMetrics(
+      {
+        centerLat: DOMAIN_CENTER.lat,
+        centerLng: DOMAIN_CENTER.lng,
+        zoom: DEFAULT_MAP_ZOOM,
+        width: m.width,
+        height: m.height,
+      },
+      m.bounds,
+    );
+    commitInteractiveViewport(next);
+  }, [commitInteractiveViewport]);
+
+  const getLocalPointerCoords = useCallback((clientX: number, clientY: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return { x: clientX, y: clientY };
+    }
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    };
+  }, []);
+
+  const handleWheel = useCallback(
+    (e: ReactWheelEvent<HTMLDivElement>) => {
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
+      const rawDeltaZ = -e.deltaY * WHEEL_ZOOM_SENSITIVITY;
+      const deltaZ = Math.max(-MAX_WHEEL_DELTA_Z, Math.min(MAX_WHEEL_DELTA_Z, rawDeltaZ));
+      const m = metricsRef.current;
+      const next = zoomViewportAtCursor(toViewportState(m), m.zoom + deltaZ, x, y, m.bounds);
+      commitInteractiveViewport(next);
+    },
+    [commitInteractiveViewport, getLocalPointerCoords],
+  );
+
+  const handlePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
+      dragRef.current = {
+        pointerId: e.pointerId,
+        startX: x,
+        startY: y,
+        lastX: x,
+        lastY: y,
+        moved: false,
+      };
+      if (typeof e.currentTarget.setPointerCapture === 'function') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic event pointer capture failures.
+        }
+      }
+    },
+    [getLocalPointerCoords],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
+      const session = dragRef.current;
+
+      if (session && session.pointerId === e.pointerId) {
+        const totalDx = x - session.startX;
+        const totalDy = y - session.startY;
+        if (!session.moved && Math.hypot(totalDx, totalDy) > DRAG_THRESHOLD_PX) {
+          session.moved = true;
+          setIsDragging(true);
+        }
+        if (session.moved) {
+          const stepDx = x - session.lastX;
+          const stepDy = y - session.lastY;
+          session.lastX = x;
+          session.lastY = y;
+          const m = metricsRef.current;
+          const next = panViewportByPixels(toViewportState(m), stepDx, stepDy, m.bounds);
+          commitInteractiveViewport(next);
+          return;
+        }
+      }
+
+      const geo = screenToLatLng(x, y, metricsRef.current);
+      actions.setHoveredCoords(geo.lat, geo.lng);
+    },
+    [actions, commitInteractiveViewport, getLocalPointerCoords],
+  );
+
+  const finishPointer = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+      const session = dragRef.current;
+      if (!session || session.pointerId !== e.pointerId) return;
+      dragRef.current = null;
+      setIsDragging(false);
+
+      if (typeof e.currentTarget.releasePointerCapture === 'function') {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic event pointer capture failures.
+        }
+      }
+
+      if (cancelled) return;
+
+      if (!session.moved) {
+        const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
+        const geo = screenToLatLng(x, y, metricsRef.current);
+        actions.selectCoords(geo.lat, geo.lng);
+      } else {
+        rendererRef.current?.scheduleSettle(() => {
+          isInteractingRef.current = false;
+          drawCanvases(metricsRef.current, false);
+        }, settleDelayMs);
+      }
+    },
+    [actions, drawCanvases, getLocalPointerCoords, settleDelayMs],
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    if (!dragRef.current) {
+      actions.clearHover();
+    }
+  }, [actions]);
+
+  const handleKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        handleZoomStep(ZOOM_BUTTON_STEP);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        handleZoomStep(-ZOOM_BUTTON_STEP);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        handleResetView();
+      }
+    },
+    [handleResetView, handleZoomStep],
+  );
+
+  const useMultiply = shouldUseMultiplyBlend(
+    state.theme,
+    effectiveStyle,
+    state.scenario === 'empty',
+  );
+  const overlayOpacityCss = normalizeOverlayOpacity(state.basemapLayout.overlayOpacity);
+
+  // Live slippy tiles when provided and enabled by BasemapProvider
+  const tileImages = useMemo(() => {
+    if (
+      typeof basemapProvider.getTileUrl !== 'function' ||
+      !basemapProvider.isAvailable(state.env)
+    ) {
+      return [];
+    }
+    const visible = computeVisibleTiles(metrics);
+    const out: Array<{
+      readonly key: string;
+      readonly url: string;
+      readonly left: number;
+      readonly top: number;
+      readonly size: number;
+    }> = [];
+    for (const tile of visible) {
+      const url = basemapProvider.getTileUrl(tile.z, tile.x, tile.y, effectiveStyle, state.theme);
+      if (url) {
+        out.push({
+          key: `${tile.z}/${tile.x}/${tile.y}`,
+          url,
+          left: tile.left,
+          top: tile.top,
+          size: tile.size,
+        });
+      }
+    }
+    return out;
+  }, [basemapProvider, effectiveStyle, metrics, state.env, state.theme]);
+
+  const airfields = state.manifest?.airfields ?? CANONICAL_AIRFIELDS;
+  const activeModel = selectActiveModel(state);
+
+  const domainRect = useMemo(() => {
+    const nw = latLngToScreen(DOMAIN_BOUNDS.north, DOMAIN_BOUNDS.west, metrics);
+    const se = latLngToScreen(DOMAIN_BOUNDS.south, DOMAIN_BOUNDS.east, metrics);
+    return {
+      x: nw.x,
+      y: nw.y,
+      width: Math.max(0, se.x - nw.x),
+      height: Math.max(0, se.y - nw.y),
+    };
+  }, [metrics]);
+
+  const selectedCoordsPos = useMemo(() => {
+    if (state.selectedPoint?.kind !== 'coords') return null;
+    return latLngToScreen(state.selectedPoint.lat, state.selectedPoint.lng, metrics);
+  }, [metrics, state.selectedPoint]);
+
+  const showOutsideBanner =
+    state.outsideDomain || (state.hoveredPoint !== null && !state.hoveredPoint.insideDomain);
+
+  return (
+    <section
+      ref={stageRef}
+      className={`wf2-map-stage${className ? ` ${className}` : ''}`}
+      aria-label="Interactive soaring forecast map"
+      tabIndex={0}
+      data-testid="iso-contour-map-stage"
+      data-inspector-dock={hudLayout.mode}
+      data-basemap-backend={basemapProvider.id}
+      data-zoom={metrics.zoom.toFixed(1)}
+      onKeyDown={handleKeyDown}
+    >
+      {/* Layer 1: BasemapProvider canvas render */}
+      <canvas
+        ref={basemapCanvasRef}
+        className="wf2-basemap-canvas"
+        width={stageSize.width}
+        height={stageSize.height}
+        aria-hidden="true"
+        data-testid="basemap-canvas"
+      />
+
+      {/* Layer 2: Optional BasemapProvider slippy tiles */}
+      {tileImages.length > 0 && (
+        <div
+          className={`wf2-basemap-tiles ${
+            effectiveStyle === 'satellite'
+              ? 'wf2-basemap-tiles--satellite'
+              : 'wf2-basemap-tiles--light-tiles'
+          }`}
+          aria-hidden="true"
+          data-testid="basemap-tiles-layer"
+        >
+          {tileImages.map((t) => (
+            <img
+              key={t.key}
+              src={t.url}
+              alt=""
+              className="wf2-basemap-tile-img"
+              style={{
+                left: `${t.left.toFixed(2)}px`,
+                top: `${t.top.toFixed(2)}px`,
+                width: `${t.size.toFixed(2)}px`,
+                height: `${t.size.toFixed(2)}px`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Layer 3: 2-stage SkySight iso-contour overlay canvas */}
+      <canvas
+        ref={overlayCanvasRef}
+        className={`wf2-overlay-canvas${useMultiply ? ' wf2-overlay-canvas--multiply' : ''}`}
+        style={{ opacity: overlayOpacityCss }}
+        width={stageSize.width}
+        height={stageSize.height}
+        aria-hidden="true"
+        data-testid="overlay-canvas"
+        data-blend-mode={useMultiply ? 'multiply' : 'normal'}
+      />
+
+      {/* Layer 4: Pointer interaction surface (wheel zoom, drag pan, hover, click-to-inspect) */}
+      <div
+        className={`wf2-interaction-surface${isDragging ? ' wf2-interaction-surface--dragging' : ''}`}
+        data-testid="map-interaction-surface"
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => finishPointer(e, false)}
+        onPointerCancel={(e) => finishPointer(e, true)}
+        onPointerLeave={handlePointerLeave}
+      />
+
+      {/* Optional domain outline & reference labels */}
+      {(state.basemapLayout.showBoundary || state.basemapLayout.showLabels) && (
+        <svg
+          className="wf2-vector-layer"
+          viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
+          aria-hidden="true"
+          data-testid="map-vector-layer"
+        >
+          {state.basemapLayout.showBoundary && (
+            <rect
+              x={domainRect.x}
+              y={domainRect.y}
+              width={domainRect.width}
+              height={domainRect.height}
+              fill="none"
+              stroke={state.theme === 'dark' ? '#93c5fd' : '#1e3a8a'}
+              strokeWidth={1.5}
+              strokeDasharray="6 4"
+            />
+          )}
+          {state.basemapLayout.showLabels &&
+            REFERENCE_CITIES.map((city) => {
+              const pos = latLngToScreen(city.lat, city.lng, metrics);
+              const fill = state.theme === 'dark' || effectiveStyle === 'satellite' ? '#f8fafc' : '#0f172a';
+              return (
+                <g key={city.name}>
+                  <circle cx={pos.x} cy={pos.y} r={2.2} fill={fill} opacity={0.8} />
+                  <text
+                    x={pos.x + 5}
+                    y={pos.y + 3}
+                    fill={fill}
+                    fontSize={10.5}
+                    fontWeight={600}
+                    opacity={0.82}
+                  >
+                    {city.name}
+                  </text>
+                </g>
+              );
+            })}
+        </svg>
+      )}
+
+      {/* Interactive markers: canonical airfields + localPins + selected custom point */}
+      <div className="wf2-markers-layer" data-testid="map-markers-layer">
+        {state.basemapLayout.showAirfields &&
+          airfields.map((af) => {
+            const pos = latLngToScreen(af.lat, af.lng, metrics);
+            const isSelected =
+              state.selectedPoint?.kind === 'airfield' && state.selectedPoint.id === af.id;
+            return (
+              <button
+                key={af.id}
+                type="button"
+                className={`wf2-map-marker${isSelected ? ' wf2-map-marker--selected' : ''}`}
+                style={{ left: `${pos.x.toFixed(1)}px`, top: `${pos.y.toFixed(1)}px` }}
+                aria-label={`Select airfield ${af.name}`}
+                aria-pressed={isSelected}
+                data-testid={`airfield-marker-${af.id}`}
+                data-airfield-id={af.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  actions.selectAirfield(af.id);
+                }}
+              >
+                <span className="wf2-map-marker-dot" aria-hidden="true" />
+                <span>{af.id}</span>
+              </button>
+            );
+          })}
+
+        {state.localPins.map((pin) => {
+          const pos = latLngToScreen(pin.lat, pin.lng, metrics);
+          const isSelected =
+            (pin.airfieldId &&
+              state.selectedPoint?.kind === 'airfield' &&
+              state.selectedPoint.id === pin.airfieldId) ||
+            (state.selectedPoint?.kind === 'coords' &&
+              Math.abs(state.selectedPoint.lat - pin.lat) < 0.001 &&
+              Math.abs(state.selectedPoint.lng - pin.lng) < 0.001);
+          return (
+            <button
+              key={pin.id}
+              type="button"
+              className={`wf2-map-marker wf2-map-marker--pin${isSelected ? ' wf2-map-marker--selected' : ''}`}
+              style={{ left: `${pos.x.toFixed(1)}px`, top: `${pos.y.toFixed(1)}px` }}
+              aria-label={`Select pin ${pin.label}`}
+              aria-pressed={isSelected}
+              data-testid={`local-pin-marker-${pin.id}`}
+              data-pin-id={pin.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (pin.airfieldId) {
+                  actions.selectAirfield(pin.airfieldId);
+                } else {
+                  actions.selectCoords(pin.lat, pin.lng);
+                }
+              }}
+            >
+              <span className="wf2-map-marker-dot" aria-hidden="true" />
+              <span>{pin.label}</span>
+            </button>
+          );
+        })}
+
+        {selectedCoordsPos && (
+          <div
+            className="wf2-selected-coords-reticle"
+            style={{
+              left: `${selectedCoordsPos.x.toFixed(1)}px`,
+              top: `${selectedCoordsPos.y.toFixed(1)}px`,
+            }}
+            data-testid="selected-coords-reticle"
+            aria-hidden="true"
+          />
+        )}
+      </div>
+
+      {/* Outside-domain status indicator */}
+      {showOutsideBanner && (
+        <div className="wf2-outside-domain-pill" role="status" data-testid="outside-domain-banner">
+          Outside ICON-CH domain
+        </div>
+      )}
+
+      {/* Single-owner Map HUD Overlays */}
+      <MapHoverReadout
+        hoveredPoint={state.hoveredPoint}
+        selectedAnalysis={state.selectedAnalysis}
+        outsideDomain={state.outsideDomain}
+        layer={state.layer}
+        stat={state.stat}
+        polar={state.polar}
+        units={state.units}
+        hour={state.hour}
+        activeModel={activeModel}
+        airfields={airfields}
+        localPins={state.localPins}
+        layout={hudLayout}
+      />
+
+      <MapLegend
+        layer={state.layer}
+        stat={state.stat}
+        polar={state.polar}
+        units={state.units}
+        overlayOpacity={state.basemapLayout.overlayOpacity}
+        cvdSafe={state.basemapLayout.cvdSafe}
+        layout={hudLayout}
+        onChangeOpacity={(opacity) => actions.setBasemapLayout({ overlayOpacity: opacity })}
+        onToggleCvd={(cvdSafe) => actions.setBasemapLayout({ cvdSafe })}
+      />
+
+      <MapZoomControls
+        zoom={metrics.zoom}
+        layout={hudLayout}
+        onZoomIn={() => handleZoomStep(ZOOM_BUTTON_STEP)}
+        onZoomOut={() => handleZoomStep(-ZOOM_BUTTON_STEP)}
+        onResetView={handleResetView}
+      />
+
+      <MapAttributionFooter
+        dataMode={state.dataMode}
+        sourceLabel={state.manifest?.source}
+        basemapLabel={basemapProvider.label}
+        basemapStyle={effectiveStyle}
+        layout={hudLayout}
+      />
+    </section>
+  );
+}
