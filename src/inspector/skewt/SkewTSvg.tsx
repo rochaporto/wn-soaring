@@ -23,10 +23,7 @@ import {
   pressureToY,
   projectSkewT,
   selectWindBarbLevels,
-  SKEWT_BOTTOM_AXIS_TEMPS_C,
-  SKEWT_DRY_ADIABAT_THETAS_C,
-  SKEWT_ISOBARS_HPA,
-  SKEWT_ISOTHERM_TEMPS_C,
+  SKEWT_GRID_LINES,
 } from './skewtMath';
 
 interface SkewTThemePalette {
@@ -88,7 +85,7 @@ const SKEWT_THEMES: Readonly<Record<ThemeMode, SkewTThemePalette>> = {
 };
 
 const DRY_ADIABAT_POLYLINES: readonly { readonly thetaC: number; readonly points: string }[] =
-  SKEWT_DRY_ADIABAT_THETAS_C.map((thetaC) => ({
+  SKEWT_GRID_LINES.dryAdiabatThetasC.map((thetaC) => ({
     thetaC,
     points: formatSvgPoints(computeDryAdiabatPoints(thetaC, DEFAULT_SKEWT_GEOMETRY)),
   }));
@@ -450,7 +447,7 @@ export function SkewTSvg(props: InspectorViewProps): ReactElement {
 
           {/* Horizontal isobars (1000..300 hPa) + pressure & ISA altitude labels */}
           <g data-skewt-element="isobars">
-            {SKEWT_ISOBARS_HPA.map((pHpa) => {
+            {SKEWT_GRID_LINES.isobarsHpa.map((pHpa) => {
               const y = pressureToY(pHpa, geom);
               const altM = pressureHpaToAltitudeM(pHpa);
               return (
@@ -490,7 +487,7 @@ export function SkewTSvg(props: InspectorViewProps): ReactElement {
           <g clipPath={`url(#${clipId})`}>
             {/* 45-degree skewed isotherms (-90..+40 C) */}
             <g data-skewt-element="isotherms">
-              {SKEWT_ISOTHERM_TEMPS_C.map((tempC) => {
+              {SKEWT_GRID_LINES.isothermsC.map((tempC) => {
                 const bot = projectSkewT(tempC, geom.pBottomHpa, geom);
                 const top = projectSkewT(tempC, geom.pTopHpa, geom);
                 const isZero = tempC === 0;
@@ -693,7 +690,7 @@ export function SkewTSvg(props: InspectorViewProps): ReactElement {
 
           {/* Bottom temperature axis labels */}
           <g data-skewt-element="temp-axis">
-            {SKEWT_BOTTOM_AXIS_TEMPS_C.map((tempC) => {
+            {SKEWT_GRID_LINES.bottomAxisTempsC.map((tempC) => {
               const pt = projectSkewT(tempC, geom.pBottomHpa, geom);
               if (pt.x < geom.left - 2 || pt.x > geom.right + 2) return null;
               const isZero = tempC === 0;

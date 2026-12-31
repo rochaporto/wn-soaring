@@ -1,24 +1,15 @@
 import type { SkewTProfile } from '../../contracts/forecast';
 import { MS_TO_KT } from '../../domain/units';
 
-export const SKEWT_P_BOTTOM_HPA = 1000;
-export const SKEWT_P_TOP_HPA = 300;
+const SKEWT_P_BOTTOM_HPA = 1000;
+const SKEWT_P_TOP_HPA = 300;
 
-export const SKEWT_ISOBARS_HPA: readonly number[] = Object.freeze([
-  1000, 850, 700, 500, 400, 300,
-]);
-
-export const SKEWT_ISOTHERM_TEMPS_C: readonly number[] = Object.freeze([
-  -90, -80, -70, -60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40,
-]);
-
-export const SKEWT_DRY_ADIABAT_THETAS_C: readonly number[] = Object.freeze([
-  -20, -5, 10, 25, 40, 55, 70, 85, 100,
-]);
-
-export const SKEWT_BOTTOM_AXIS_TEMPS_C: readonly number[] = Object.freeze([
-  -20, -10, 0, 10, 20, 30,
-]);
+export const SKEWT_GRID_LINES = Object.freeze({
+  isobarsHpa: Object.freeze([1000, 850, 700, 500, 400, 300] as readonly number[]),
+  isothermsC: Object.freeze([-90, -80, -70, -60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40] as readonly number[]),
+  dryAdiabatThetasC: Object.freeze([-20, -5, 10, 25, 40, 55, 70, 85, 100] as readonly number[]),
+  bottomAxisTempsC: Object.freeze([-20, -10, 0, 10, 20, 30] as readonly number[]),
+});
 
 export interface SkewTGeometry {
   readonly viewWidth: number;
@@ -51,17 +42,17 @@ export const DEFAULT_SKEWT_GEOMETRY: SkewTGeometry = Object.freeze({
   skewSlope: 1.0,
 });
 
-export interface SvgPoint {
+interface SvgPoint {
   readonly x: number;
   readonly y: number;
 }
 
-export interface SkewTPlottedPoint extends SvgPoint {
+interface SkewTPlottedPoint extends SvgPoint {
   readonly pHpa: number;
   readonly tempC: number;
 }
 
-export interface EnvironmentalCurves {
+interface EnvironmentalCurves {
   readonly pSurfHpa: number;
   readonly tSurfC: number;
   readonly tdSurfC: number;
@@ -69,13 +60,13 @@ export interface EnvironmentalCurves {
   readonly tdPoints: readonly SkewTPlottedPoint[];
 }
 
-export interface WindVector {
+interface WindVector {
   readonly speedMs: number;
   readonly speedKt: number;
   readonly dirDeg: number;
 }
 
-export interface WindBarbDecomposition {
+interface WindBarbDecomposition {
   readonly speedKt: number;
   readonly roundedKt: number;
   readonly calm: boolean;
@@ -84,20 +75,20 @@ export interface WindBarbDecomposition {
   readonly halfFeathers: number;
 }
 
-export interface SvgSegment {
+interface SvgSegment {
   readonly x1: number;
   readonly y1: number;
   readonly x2: number;
   readonly y2: number;
 }
 
-export interface SvgCircle {
+interface SvgCircle {
   readonly cx: number;
   readonly cy: number;
   readonly r: number;
 }
 
-export interface WindBarbGeometry extends WindVector, WindBarbDecomposition {
+interface WindBarbGeometry extends WindVector, WindBarbDecomposition {
   readonly cx: number;
   readonly cy: number;
   readonly calmRings: readonly SvgCircle[];
@@ -107,7 +98,7 @@ export interface WindBarbGeometry extends WindVector, WindBarbDecomposition {
   readonly halfFeatherLines: readonly SvgSegment[];
 }
 
-export interface WindBarbLevel {
+interface WindBarbLevel {
   readonly index: number;
   readonly pHpa: number;
   readonly altM: number;
@@ -194,7 +185,7 @@ export function formatSvgPoints(points: readonly SvgPoint[]): string {
   return points.map((pt) => `${roundCoord(pt.x)},${roundCoord(pt.y)}`).join(' ');
 }
 
-export function dryAdiabatTempC(thetaC: number, pHpa: number): number {
+function dryAdiabatTempC(thetaC: number, pHpa: number): number {
   assertFiniteNumber(thetaC, 'thetaC');
   if (!Number.isFinite(pHpa) || pHpa <= 0) {
     throw new RangeError(`Invalid pressure (hPa): expected finite number > 0, got ${String(pHpa)}`);

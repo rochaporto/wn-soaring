@@ -18,8 +18,6 @@ import {
   pressureToY,
   projectSkewT,
   selectWindBarbLevels,
-  SKEWT_P_BOTTOM_HPA,
-  SKEWT_P_TOP_HPA,
   windFromUV,
 } from './skewtMath';
 
@@ -175,8 +173,8 @@ function assertNoNaNInSvg(svg: SVGSVGElement): void {
 describe('skewtMath — coordinate projections & thermodynamics', () => {
   it('maps 1000 hPa to bottom axis and 300 hPa to top axis monotonically across all 25 levels', () => {
     const geom = DEFAULT_SKEWT_GEOMETRY;
-    const yBottom = pressureToY(SKEWT_P_BOTTOM_HPA, geom);
-    const yTop = pressureToY(SKEWT_P_TOP_HPA, geom);
+    const yBottom = pressureToY(geom.pBottomHpa, geom);
+    const yTop = pressureToY(geom.pTopHpa, geom);
 
     expect(yBottom).toBeCloseTo(geom.bottom, 6);
     expect(yTop).toBeCloseTo(geom.top, 6);
