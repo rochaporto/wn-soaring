@@ -31,67 +31,12 @@ const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const HIDE_HARNESS_CSS = '[data-testid="dev-scenario-harness"] { display: none !important; }';
 
 const SHOTS = Object.freeze([
-  Object.freeze({
-    id: '01-hero-pfd',
-    relativePath: 'docs/screenshots/01-hero-pfd.png',
-    query:
-      '?layer=pfd&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=7',
-    theme: 'light',
-    hideHarness: true,
-    openMapLayout: false,
-    expectedLayer: 'pfd',
-    expectedDock: 'side',
-    expectedView: 'meteogram',
-  }),
-  Object.freeze({
-    id: '02-wstar-split',
-    relativePath: 'docs/screenshots/02-wstar-split.png',
-    query:
-      '?layer=wstar&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=split&dock=bottom&pt=LOWI&z=7.6',
-    theme: 'light',
-    hideHarness: true,
-    openMapLayout: false,
-    expectedLayer: 'wstar',
-    expectedDock: 'bottom',
-    expectedView: 'split',
-  }),
-  Object.freeze({
-    id: '03-hcrit-layout',
-    relativePath: 'docs/screenshots/03-hcrit-layout.png',
-    query:
-      '?layer=hcrit&day=1&hour=13&stat=p50&polar=15m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=8.6',
-    theme: 'light',
-    hideHarness: true,
-    openMapLayout: true,
-    expectedLayer: 'hcrit',
-    expectedDock: 'side',
-    expectedView: 'meteogram',
-  }),
-  Object.freeze({
-    id: '04-spread-dark',
-    relativePath: 'docs/screenshots/04-spread-dark.png',
-    query:
-      '?layer=pfd&day=2&hour=14&stat=spread&polar=club&basemap=offline-relief&view=skewt&dock=side&pt=LSPU&z=7',
-    theme: 'dark',
-    hideHarness: true,
-    openMapLayout: false,
-    expectedLayer: 'pfd',
-    expectedDock: 'side',
-    expectedView: 'skewt',
-  }),
-  Object.freeze({
-    id: '05-harness-states',
-    relativePath: 'docs/screenshots/05-harness-states.png',
-    query:
-      '?layer=pfd&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=7&scenario=populated',
-    theme: 'light',
-    hideHarness: false,
-    openMapLayout: false,
-    expectedLayer: 'pfd',
-    expectedDock: 'side',
-    expectedView: 'meteogram',
-  }),
-]);
+  { id: '01-hero-pfd', relativePath: 'docs/screenshots/01-hero-pfd.png', query: '?layer=pfd&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=7', theme: 'light', hideHarness: true, openMapLayout: false, expectedLayer: 'pfd', expectedDock: 'side', expectedView: 'meteogram' },
+  { id: '02-wstar-split', relativePath: 'docs/screenshots/02-wstar-split.png', query: '?layer=wstar&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=split&dock=bottom&pt=LOWI&z=7.6', theme: 'light', hideHarness: true, openMapLayout: false, expectedLayer: 'wstar', expectedDock: 'bottom', expectedView: 'split' },
+  { id: '03-hcrit-layout', relativePath: 'docs/screenshots/03-hcrit-layout.png', query: '?layer=hcrit&day=1&hour=13&stat=p50&polar=15m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=8.6', theme: 'light', hideHarness: true, openMapLayout: true, expectedLayer: 'hcrit', expectedDock: 'side', expectedView: 'meteogram' },
+  { id: '04-spread-dark', relativePath: 'docs/screenshots/04-spread-dark.png', query: '?layer=pfd&day=2&hour=14&stat=spread&polar=club&basemap=offline-relief&view=skewt&dock=side&pt=LSPU&z=7', theme: 'dark', hideHarness: true, openMapLayout: false, expectedLayer: 'pfd', expectedDock: 'side', expectedView: 'skewt' },
+  { id: '05-harness-states', relativePath: 'docs/screenshots/05-harness-states.png', query: '?layer=pfd&day=0&hour=14&stat=p50&polar=18m&basemap=offline-relief&view=meteogram&dock=side&pt=LSZS&z=7&scenario=populated', theme: 'light', hideHarness: false, openMapLayout: false, expectedLayer: 'pfd', expectedDock: 'side', expectedView: 'meteogram' },
+].map((shot) => Object.freeze(shot)));
 
 // ---------------------------------------------------------------------------
 // Offline Chromium Discovery
@@ -617,13 +562,7 @@ function quantizeRgbMedianCut(rgb, pixelCount, maxColors) {
   }
 
   function makeBox(bins) {
-    let minR = 255;
-    let maxR = 0;
-    let minG = 255;
-    let maxG = 0;
-    let minB = 255;
-    let maxB = 0;
-    let totalCount = 0;
+    let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0, totalCount = 0;
     for (let i = 0; i < bins.length; i += 1) {
       const bin = bins[i];
       totalCount += bin.count;
@@ -634,16 +573,13 @@ function quantizeRgbMedianCut(rgb, pixelCount, maxColors) {
       if (bin.b < minB) minB = bin.b;
       if (bin.b > maxB) maxB = bin.b;
     }
-    const rSpan = maxR - minR;
-    const gSpan = maxG - minG;
-    const bSpan = maxB - minB;
-    const maxSpan = Math.max(rSpan, gSpan, bSpan);
+    const rSpan = maxR - minR, gSpan = maxG - minG, bSpan = maxB - minB;
     const channel = gSpan >= rSpan && gSpan >= bSpan ? 'g' : rSpan >= bSpan ? 'r' : 'b';
     return {
       bins,
       totalCount,
       channel,
-      priority: bins.length > 1 ? totalCount * maxSpan : 0,
+      priority: bins.length > 1 ? totalCount * Math.max(rSpan, gSpan, bSpan) : 0,
     };
   }
 
