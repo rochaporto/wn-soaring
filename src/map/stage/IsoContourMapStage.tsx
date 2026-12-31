@@ -67,6 +67,8 @@ interface DragSession {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
+  readonly startMosaicLeft: number;
+  readonly startMosaicTop: number;
   lastX: number;
   lastY: number;
   moved: boolean;
@@ -94,6 +96,8 @@ export function IsoContourMapStage({
   const interactionSurfaceRef = useRef<HTMLDivElement | null>(null);
   const basemapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const vectorLayerRef = useRef<SVGSVGElement | null>(null);
+  const markersLayerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<IsoContourRenderer | null>(null);
   const isInteractingRef = useRef<boolean>(false);
   const lastDrawnMetricsRef = useRef<ViewportMetrics | null>(null);
@@ -159,7 +163,25 @@ export function IsoContourMapStage({
   );
 
   const metricsRef = useRef<ViewportMetrics>(metrics);
-  metricsRef.current = metrics;
+  if (
+    !isInteractingRef.current ||
+    metricsRef.current.width !== metrics.width ||
+    metricsRef.current.height !== metrics.height
+  ) {
+    metricsRef.current = metrics;
+  }
+
+  const lastRenderDepsRef = useRef<{
+    readonly basemapProvider: BasemapProvider;
+    readonly effectiveStyle: BasemapStyle;
+    readonly theme: string;
+    readonly layerGrid: unknown;
+    readonly terrainGrid: unknown;
+    readonly cvdSafe: boolean;
+    readonly scenario: string;
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -240,18 +262,37 @@ export function IsoContourMapStage({
 
   // Re-render canvases when grid, viewport, theme, style, CVD, or provider changes.
   useEffect(() => {
-    const last = lastDrawnMetricsRef.current;
-    if (
-      isInteractingRef.current &&
-      last !== null &&
-      Math.abs(last.zoom - metrics.zoom) < 1e-6 &&
-      Math.abs(last.centerLat - metrics.centerLat) < 1e-6 &&
-      Math.abs(last.centerLng - metrics.centerLng) < 1e-6 &&
-      last.width === metrics.width &&
-      last.height === metrics.height
-    ) {
+    const prevDeps = lastRenderDepsRef.current;
+    const nonViewportUnchanged =
+      prevDeps !== null &&
+      prevDeps.basemapProvider === basemapProvider &&
+      prevDeps.effectiveStyle === effectiveStyle &&
+      prevDeps.theme === state.theme &&
+      prevDeps.layerGrid === state.layerGrid &&
+      prevDeps.terrainGrid === state.terrainGrid &&
+      prevDeps.cvdSafe === state.basemapLayout.cvdSafe &&
+      prevDeps.scenario === state.scenario &&
+      prevDeps.width === metrics.width &&
+      prevDeps.height === metrics.height;
+
+    lastRenderDepsRef.current = {
+      basemapProvider,
+      effectiveStyle,
+      theme: state.theme,
+      layerGrid: state.layerGrid,
+      terrainGrid: state.terrainGrid,
+      cvdSafe: state.basemapLayout.cvdSafe,
+      scenario: state.scenario,
+      width: metrics.width,
+      height: metrics.height,
+    };
+
+    // During active pan/zoom, commitInteractiveViewport already painted the latest
+    // Stage 1 frame synchronously; skip redundant or stale React-commit redraws.
+    if (isInteractingRef.current && nonViewportUnchanged) {
       return;
     }
+
     lastDrawnMetricsRef.current = metrics;
     drawCanvases(metrics, isInteractingRef.current);
   }, [
@@ -336,23 +377,59 @@ export function IsoContourMapStage({
       const deltaZ = Math.max(-MAX_WHEEL_DELTA_Z, Math.min(MAX_WHEEL_DELTA_Z, rawDeltaZ));
       const m = metricsRef.current;
       const next = zoomViewportAtCursor(toViewportState(m), m.zoom + deltaZ, x, y, m.bounds);
-      commitInteractiveViewport(next);
+
+      if (!isInteractingRef.current) {
+        commitInteractiveViewport(next);
+        return;
+      }
+
+      metricsRef.current = next;
+      lastDrawnMetricsRef.current = next;
+      drawCanvases(next, true);
+      const pillEl = stageRef.current?.querySelector('[data-testid="zoom-level-pill"]');
+      if (pillEl) {
+        pillEl.textContent = `z${next.zoom.toFixed(1)}`;
+      }
+      rendererRef.current?.scheduleSettle(() => {
+        const settled = metricsRef.current;
+        lastDrawnMetricsRef.current = settled;
+        actions.setViewport({
+          zoom: settled.zoom,
+          centerLat: settled.centerLat,
+          centerLng: settled.centerLng,
+        });
+        isInteractingRef.current = false;
+        drawCanvases(settled, false);
+      }, settleDelayMs);
     };
 
     el.addEventListener('wheel', handleNativeWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleNativeWheel);
     };
-  }, [commitInteractiveViewport, getLocalPointerCoords]);
+  }, [actions, commitInteractiveViewport, drawCanvases, getLocalPointerCoords, settleDelayMs]);
+
+  const applyDragTransform = useCallback((dx: number, dy: number) => {
+    const transform = dx === 0 && dy === 0 ? '' : `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    if (vectorLayerRef.current) {
+      vectorLayerRef.current.style.transform = transform;
+    }
+    if (markersLayerRef.current) {
+      markersLayerRef.current.style.transform = transform;
+    }
+  }, []);
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
       const { x, y } = getLocalPointerCoords(e.clientX, e.clientY);
+      const m = metricsRef.current;
       dragRef.current = {
         pointerId: e.pointerId,
         startX: x,
         startY: y,
+        startMosaicLeft: m.mosaicLeft,
+        startMosaicTop: m.mosaicTop,
         lastX: x,
         lastY: y,
         moved: false,
@@ -387,7 +464,14 @@ export function IsoContourMapStage({
           session.lastY = y;
           const m = metricsRef.current;
           const next = panViewportByPixels(toViewportState(m), stepDx, stepDy, m.bounds);
-          commitInteractiveViewport(next);
+          metricsRef.current = next;
+          lastDrawnMetricsRef.current = next;
+          isInteractingRef.current = true;
+          drawCanvases(next, true);
+          applyDragTransform(
+            next.mosaicLeft - session.startMosaicLeft,
+            next.mosaicTop - session.startMosaicTop,
+          );
           return;
         }
       }
@@ -395,7 +479,7 @@ export function IsoContourMapStage({
       const geo = screenToLatLng(x, y, metricsRef.current);
       actions.setHoveredCoords(geo.lat, geo.lng);
     },
-    [actions, commitInteractiveViewport, getLocalPointerCoords],
+    [actions, applyDragTransform, drawCanvases, getLocalPointerCoords],
   );
 
   const finishPointer = useCallback(
@@ -404,6 +488,7 @@ export function IsoContourMapStage({
       if (!session || session.pointerId !== e.pointerId) return;
       dragRef.current = null;
       setIsDragging(false);
+      applyDragTransform(0, 0);
 
       if (typeof e.currentTarget.releasePointerCapture === 'function') {
         try {
@@ -420,13 +505,19 @@ export function IsoContourMapStage({
         const geo = screenToLatLng(x, y, metricsRef.current);
         actions.selectCoords(geo.lat, geo.lng);
       } else {
+        const finalMetrics = metricsRef.current;
+        actions.setViewport({
+          zoom: finalMetrics.zoom,
+          centerLat: finalMetrics.centerLat,
+          centerLng: finalMetrics.centerLng,
+        });
         rendererRef.current?.scheduleSettle(() => {
           isInteractingRef.current = false;
           drawCanvases(metricsRef.current, false);
         }, settleDelayMs);
       }
     },
-    [actions, drawCanvases, getLocalPointerCoords, settleDelayMs],
+    [actions, applyDragTransform, drawCanvases, getLocalPointerCoords, settleDelayMs],
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -595,6 +686,7 @@ export function IsoContourMapStage({
       {/* Optional domain outline & reference labels */}
       {(state.basemapLayout.showBoundary || state.basemapLayout.showLabels) && (
         <svg
+          ref={vectorLayerRef}
           className="wf2-vector-layer"
           viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
           aria-hidden="true"
@@ -636,7 +728,7 @@ export function IsoContourMapStage({
       )}
 
       {/* Interactive markers: canonical airfields + localPins + selected custom point */}
-      <div className="wf2-markers-layer" data-testid="map-markers-layer">
+      <div ref={markersLayerRef} className="wf2-markers-layer" data-testid="map-markers-layer">
         {state.basemapLayout.showAirfields &&
           airfields.map((af) => {
             const pos = latLngToScreen(af.lat, af.lng, metrics);
