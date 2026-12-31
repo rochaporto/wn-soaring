@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   EnsembleStat,
@@ -166,5 +167,85 @@ describe('meteogramViewSpec & MeteogramSvg', () => {
       />,
     );
     expect(screen.getByText(/Select a point on the map/i)).toBeTruthy();
+  });
+
+  it('scrubs across multiple hours on repeated ArrowRight/ArrowLeft presses with roving tabindex and focus transfer', () => {
+    const analysis = makeAnalysis();
+
+    function ControlledMeteogram() {
+      const [hour, setHour] = useState(14);
+      return (
+        <MeteogramSvg
+          analysis={analysis}
+          loading={false}
+          error={null}
+          day={0}
+          hour={hour}
+          polar="18m"
+          stat="p50"
+          units="metric"
+          theme="light"
+          dockMode="side"
+          onSelectHour={setHour}
+        />
+      );
+    }
+
+    render(<ControlledMeteogram />);
+
+    const col14 = screen.getByTestId('meteogram-hour-col-14');
+    const col15 = screen.getByTestId('meteogram-hour-col-15');
+    const col16 = screen.getByTestId('meteogram-hour-col-16');
+
+    // Roving tabindex: only active hour column is in the tab order.
+    expect(col14.getAttribute('tabindex')).toBe('0');
+    expect(col15.getAttribute('tabindex')).toBe('-1');
+
+    // Real keyboard user focuses active column and presses ArrowRight three times on document.activeElement.
+    col14.focus();
+    expect(document.activeElement).toBe(col14);
+
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('15');
+    expect(document.activeElement).toBe(col15);
+    expect(col15.getAttribute('tabindex')).toBe('0');
+    expect(col14.getAttribute('tabindex')).toBe('-1');
+
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('16');
+    expect(document.activeElement).toBe(col16);
+
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('17');
+    expect(document.activeElement).toBe(screen.getByTestId('meteogram-hour-col-17'));
+
+    // Repeated ArrowLeft presses walk back cleanly across multiple hours.
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('16');
+    expect(document.activeElement).toBe(col16);
+
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('15');
+    expect(document.activeElement).toBe(col15);
+
+    // Even if keyDown events continue targeting the original element without moving focus,
+    // stepping from activeIndex still advances monotonically.
+    fireEvent.keyDown(col14, { key: 'ArrowRight' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('16');
+    fireEvent.keyDown(col14, { key: 'ArrowRight' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('17');
+
+    // Home / End and boundary guards (08:00..19:00).
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('19');
+    expect(document.activeElement).toBe(screen.getByTestId('meteogram-hour-col-19'));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('19');
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('8');
+    expect(document.activeElement).toBe(screen.getByTestId('meteogram-hour-col-8'));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('8');
   });
 });

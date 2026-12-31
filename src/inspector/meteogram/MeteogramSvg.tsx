@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo } from 'react';
+import { type KeyboardEvent, useMemo, useRef } from 'react';
 import type {
   EnsembleStat,
   GliderPolar,
@@ -244,6 +244,7 @@ export function MeteogramSvg({
   onSelectHour,
   onRetry,
 }: InspectorViewProps) {
+  const hourRectRefs = useRef<Map<number, SVGRectElement | null>>(new Map());
   const kpis = useMemo(() => {
     if (!analysis || !analysis.inside_domain) return null;
     return buildMeteogramKpis(analysis, hour, polar, stat, units);
@@ -358,15 +359,36 @@ export function MeteogramSvg({
 
   const handleColumnKeyDown = (event: KeyboardEvent<SVGRectElement>, idx: number) => {
     if (!onSelectHour || analysis.hours.length === 0) return;
+
+    const selectAndFocusIndex = (targetIdx: number) => {
+      const targetHour = analysis.hours[targetIdx]!;
+      onSelectHour(targetHour);
+      hourRectRefs.current.get(targetHour)?.focus();
+    };
+
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelectHour(analysis.hours[idx]!);
-    } else if (event.key === 'ArrowRight' && idx + 1 < analysis.hours.length) {
+      selectAndFocusIndex(idx);
+      return;
+    }
+
+    const baseIdx = kpis.activeIndex >= 0 ? kpis.activeIndex : idx;
+    if (event.key === 'ArrowRight') {
       event.preventDefault();
-      onSelectHour(analysis.hours[idx + 1]!);
-    } else if (event.key === 'ArrowLeft' && idx - 1 >= 0) {
+      if (baseIdx + 1 < analysis.hours.length) {
+        selectAndFocusIndex(baseIdx + 1);
+      }
+    } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      onSelectHour(analysis.hours[idx - 1]!);
+      if (baseIdx - 1 >= 0) {
+        selectAndFocusIndex(baseIdx - 1);
+      }
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      selectAndFocusIndex(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      selectAndFocusIndex(analysis.hours.length - 1);
     }
   };
 
@@ -623,6 +645,7 @@ export function MeteogramSvg({
           {/* Interactive hour hit targets (08:00–19:00) */}
           {analysis.hours.map((hr, idx) => {
             const isActive = idx === kpis.activeIndex;
+            const isTabStop = isActive || (kpis.activeIndex < 0 && idx === 0);
             const wLabel = formatWstar(analysis.wstar[idx] ?? 0, units);
             const hLabel = formatAltitudePair(
               analysis.hcrit_msl[idx] ?? analysis.hsurf_m,
@@ -632,13 +655,20 @@ export function MeteogramSvg({
             return (
               <rect
                 key={`hit-${hr}`}
+                ref={(el) => {
+                  if (el) {
+                    hourRectRefs.current.set(hr, el);
+                  } else {
+                    hourRectRefs.current.delete(hr);
+                  }
+                }}
                 className="meteogram-hour-hit"
                 x={PLOT_LEFT + idx * colW}
                 y={PLOT_TOP}
                 width={colW}
                 height={PLOT_HEIGHT}
                 role="button"
-                tabIndex={0}
+                tabIndex={isTabStop ? 0 : -1}
                 aria-pressed={isActive}
                 aria-label={`Select ${formatHourClock(hr)}: climb ${wLabel}, thermal top ${hLabel}`}
                 data-hour={hr}
