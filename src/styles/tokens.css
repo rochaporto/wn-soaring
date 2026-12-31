@@ -1,0 +1,298 @@
+/* WF-2 Design System Tokens, Base Reset, Focus Ring & Responsive Layout Rules
+ *
+ * Light (Sunlit) is the default theme; Dark provides full parity via [data-theme="dark"].
+ * All foreground/background pairs are verified for WCAG 2.1 AA (>= 4.5:1) contrast in
+ * src/styles/palettes.test.ts.
+ */
+
+:root {
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-lg: 16px;
+
+  /* Spacing & Radii */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 9999px;
+
+  /* Motion */
+  --transition-fast: 120ms ease;
+  --transition-base: 160ms ease;
+
+  /* Z-index Scale */
+  --z-basemap-fallback: 1;
+  --z-basemap-tiles: 2;
+  --z-overlay-canvas: 3;
+  --z-interaction-canvas: 4;
+  --z-map-float: 15;
+  --z-scrubber: 16;
+  --z-attribution: 17;
+  --z-map-controls: 18;
+  --z-rail: 20;
+  --z-inspector: 22;
+  --z-popover: 24;
+  --z-banner: 25;
+  --z-header: 30;
+  --z-harness: 40;
+  --z-toast: 60;
+
+  /* Responsive Layout Dimensions (1280x800 desktop baseline) */
+  --header-height: 48px;
+  --dock-height: 320px;
+  --dock-width: 392px;
+  --rail-width: 244px;
+  --legend-width: 152px;
+  --scrubber-clearance: 84px;
+  --control-min-height: 28px;
+  --zoom-btn-size: 34px;
+  --map-mobile-height: 430px;
+  --shell-min-height: 640px;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Background Tokens */
+  --bg-canvas: #f4f6f9;
+  --bg-map: #dde6ee;
+  --bg-harness: #0f172a;
+  --bg-toast: #0f172a;
+  --bg-scrim: rgba(15, 23, 42, 0.18);
+  --bg-scrim-strong: rgba(15, 23, 42, 0.72);
+
+  /* Surface Tokens */
+  --surface-card: #ffffff;
+  --surface-subtle: #eaeef4;
+  --surface-hover: #e2e8f0;
+  --surface-elevated: #ffffff;
+
+  /* Foreground Tokens */
+  --fg-primary: #0f172a;
+  --fg-muted: #475569;
+  --fg-inverse: #ffffff;
+  --fg-harness: #f8fafc;
+  --fg-harness-muted: #94a3b8;
+  --fg-toast: #f8fafc;
+
+  /* Border Tokens */
+  --border-default: #cbd5e1;
+  --border-subtle: #e2e8f0;
+  --border-strong: #94a3b8;
+  --border-accent: rgba(29, 78, 216, 0.28);
+  --border-swatch: rgba(15, 23, 42, 0.18);
+
+  /* Accent Tokens */
+  --accent-primary: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: rgba(29, 78, 216, 0.12);
+  --accent-fg: #ffffff;
+
+  /* Semantic Status Tokens (Sunlit WCAG AA >= 4.5:1 across card, subtle, and tinted backgrounds) */
+  --warn-fg: #92400e;
+  --warn-bg: #fef3c7;
+  --warn-border: rgba(146, 64, 14, 0.32);
+
+  --success-fg: #166534;
+  --success-bg: #dcfce7;
+  --success-border: rgba(22, 101, 52, 0.28);
+
+  --danger-fg: #b91c1c;
+  --danger-bg: #fee2e2;
+  --danger-border: rgba(185, 28, 28, 0.30);
+
+  /* Elevation & Focus */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+  --focus-ring-offset: #ffffff;
+  --focus-ring-color: #1d4ed8;
+  --focus-ring: 0 0 0 2px var(--focus-ring-offset), 0 0 0 4px var(--focus-ring-color);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Background Tokens */
+  --bg-canvas: #0b1120;
+  --bg-map: #132032;
+  --bg-harness: #020617;
+  --bg-toast: #1e293b;
+  --bg-scrim: rgba(2, 6, 23, 0.45);
+  --bg-scrim-strong: rgba(2, 6, 23, 0.80);
+
+  /* Surface Tokens */
+  --surface-card: #111827;
+  --surface-subtle: #162033;
+  --surface-hover: #1e293b;
+  --surface-elevated: #162033;
+
+  /* Foreground Tokens */
+  --fg-primary: #f1f5f9;
+  --fg-muted: #94a3b8;
+  --fg-inverse: #0b1120;
+  --fg-harness: #f8fafc;
+  --fg-harness-muted: #94a3b8;
+  --fg-toast: #f8fafc;
+
+  /* Border Tokens */
+  --border-default: #293548;
+  --border-subtle: #1e293b;
+  --border-strong: #475569;
+  --border-accent: rgba(96, 165, 250, 0.32);
+  --border-swatch: rgba(241, 245, 249, 0.22);
+
+  /* Accent Tokens */
+  --accent-primary: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+  --accent-fg: #0b1120;
+
+  /* Semantic Status Tokens (Dark WCAG AA >= 4.5:1 across card, subtle, and tinted backgrounds) */
+  --warn-fg: #fbbf24;
+  --warn-bg: #362110;
+  --warn-border: rgba(251, 191, 36, 0.35);
+
+  --success-fg: #4ade80;
+  --success-bg: #102a21;
+  --success-border: rgba(74, 222, 128, 0.30);
+
+  --danger-fg: #f87171;
+  --danger-bg: #37161e;
+  --danger-border: rgba(248, 113, 113, 0.35);
+
+  /* Elevation & Focus */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --focus-ring-offset: #0b1120;
+  --focus-ring-color: #60a5fa;
+  --focus-ring: 0 0 0 2px var(--focus-ring-offset), 0 0 0 4px var(--focus-ring-color);
+}
+
+/* Base Reset */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  height: 100%;
+}
+
+button,
+select,
+input,
+textarea {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  color: inherit;
+}
+
+img,
+svg,
+canvas {
+  display: block;
+}
+
+/* Focus-Visible Accessibility Ring */
+:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+/* 1280x800 Compact-Height Desktop Adjustment */
+@media (max-height: 820px) and (min-width: 1025px) {
+  :root {
+    --header-height: 46px;
+    --dock-height: 300px;
+    --scrubber-clearance: 80px;
+  }
+}
+
+/* 1920x1080 Wide Desktop Breakpoint */
+@media (min-width: 1600px) {
+  :root {
+    --header-height: 52px;
+    --dock-height: 360px;
+    --dock-width: 440px;
+    --rail-width: 264px;
+    --legend-width: 168px;
+    --scrubber-clearance: 88px;
+  }
+}
+
+/* <= 1024px Tablet / Narrow Desktop Breakpoint */
+@media (max-width: 1024px) {
+  :root {
+    --header-height: 48px;
+    --dock-height: 280px;
+    --dock-width: 340px;
+    --rail-width: 206px;
+    --legend-width: 136px;
+    --scrubber-clearance: 80px;
+  }
+}
+
+/* <= 720px Mobile / Touch Breakpoint */
+@media (max-width: 720px) {
+  :root {
+    --header-height: auto;
+    --dock-height: auto;
+    --dock-width: 100%;
+    --rail-width: 100%;
+    --legend-width: 136px;
+    --scrubber-clearance: 72px;
+    --control-min-height: 36px;
+    --zoom-btn-size: 42px;
+    --shell-min-height: 100vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
