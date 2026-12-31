@@ -29,7 +29,6 @@ export {
   MAP_MIN_HEIGHT_PX,
   MAP_MIN_WIDTH_PX,
   MOBILE_BREAKPOINT_PX,
-  MOBILE_MAP_HEIGHT_PX,
   NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX,
   RAIL_EXPAND_PILL_BOX,
   RAIL_MAX_PX,
@@ -41,7 +40,6 @@ export {
   type PaneBounds,
   type PaneId,
   type PaneLayoutInput,
-  type RailExpandPillBox,
 } from './paneLayout';
 
 export {
@@ -72,10 +70,8 @@ export {
   selectIsScrubberDisabled,
   selectUrlState,
   type HighSpreadSelectorInput,
-  type PaneLayoutSelectorState,
   type ScrubberSelectorInput,
   type UrlSelectorInput,
-  type WorkspaceViewportMetrics,
 } from './selectors';
 
 export {

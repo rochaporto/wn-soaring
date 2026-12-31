@@ -16,7 +16,7 @@ export const SIDE_DOCK_PERSIST_MAX_PX = 4096;
 export const BOTTOM_DOCK_PERSIST_MAX_PX = 2400;
 
 /** Matches --map-mobile-height in src/styles/tokens.css. */
-export const MOBILE_MAP_HEIGHT_PX = 430;
+const MOBILE_MAP_HEIGHT_PX = 430;
 
 /** Desktop breakpoint thresholds matching live src/styles/tokens.css. */
 const WIDE_DESKTOP_MIN_WIDTH_PX = 1600;
@@ -25,21 +25,13 @@ const COMPACT_DESKTOP_MAX_HEIGHT_PX = 820;
 
 export type PaneId = 'rail' | 'sideDock' | 'bottomDock';
 
-export interface RailExpandPillBox {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-  readonly gapBelowPx: number;
-}
-
-export const RAIL_EXPAND_PILL_BOX: RailExpandPillBox = {
+export const RAIL_EXPAND_PILL_BOX = {
   left: 12,
   top: 12,
   width: 108,
   height: 32,
   gapBelowPx: 10,
-};
+} as const;
 
 export interface PaneBounds {
   readonly min: number;

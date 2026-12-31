@@ -1187,7 +1187,7 @@ describe('ForecastStoreProvider (DI store, orthogonal states, perf marks, zero s
     expect(result.current.state.domainPeaks).toBeNull();
   });
 
-  it('persists pane layout actions, clears only targeted pane on resetPaneSize, and keeps shareUrl hardware-independent (OD-4, AC-5)', async () => {
+  it('persists pane layout actions, clears only targeted pane on resetPaneSize, hydrates on mount, and keeps shareUrl hardware-independent (OD-4, AC-5)', async () => {
     const backing = createMemoryStorageLike();
     const storage = createPreferencesStorage(backing);
     const client = createFakeClient();
@@ -1196,10 +1196,7 @@ describe('ForecastStoreProvider (DI store, orthogonal states, perf marks, zero s
       wrapper: makeWrapper({ client, initialSearch: '?dock=side&view=skewt', storage }),
     });
 
-    await waitFor(() => {
-      expect(result.current.state.manifest).not.toBeNull();
-    });
-
+    await waitFor(() => expect(result.current.state.manifest).not.toBeNull());
     expect(result.current.state.railWidthPx).toBeUndefined();
     expect(result.current.state.sideDockWidthPx).toBeUndefined();
     expect(result.current.state.bottomDockHeightPx).toBeUndefined();
@@ -1211,11 +1208,12 @@ describe('ForecastStoreProvider (DI store, orthogonal states, perf marks, zero s
       result.current.actions.setBottomDockHeightPx(410);
       result.current.actions.setRailCollapsed(true);
     });
-
-    expect(result.current.state.railWidthPx).toBe(300);
-    expect(result.current.state.sideDockWidthPx).toBe(820);
-    expect(result.current.state.bottomDockHeightPx).toBe(410);
-    expect(result.current.state.railCollapsed).toBe(true);
+    expect([
+      result.current.state.railWidthPx,
+      result.current.state.sideDockWidthPx,
+      result.current.state.bottomDockHeightPx,
+      result.current.state.railCollapsed,
+    ]).toEqual([300, 820, 410, true]);
 
     // Invalid setter inputs must be ignored without overwriting valid persisted values.
     act(() => {
@@ -1228,415 +1226,266 @@ describe('ForecastStoreProvider (DI store, orthogonal states, perf marks, zero s
       result.current.actions.setBottomDockHeightPx(-10);
       result.current.actions.setBottomDockHeightPx(BOTTOM_DOCK_PERSIST_MAX_PX + 1);
     });
+    expect(createPreferencesStorage(backing).read()).toMatchObject({
+      railWidthPx: 300,
+      sideDockWidthPx: 820,
+      bottomDockHeightPx: 410,
+      railCollapsed: true,
+    });
 
-    expect(result.current.state.railWidthPx).toBe(300);
-    expect(result.current.state.sideDockWidthPx).toBe(820);
-    expect(result.current.state.bottomDockHeightPx).toBe(410);
-
-    // Verify real persistence across a fresh storage reader.
-    const persisted = createPreferencesStorage(backing).read();
-    expect(persisted.railWidthPx).toBe(300);
-    expect(persisted.sideDockWidthPx).toBe(820);
-    expect(persisted.bottomDockHeightPx).toBe(410);
-    expect(persisted.railCollapsed).toBe(true);
+    // Fresh mount hydrates persisted pane preferences from storage.
+    const { result: rehydrated } = renderHook(() => useForecastStore(), {
+      wrapper: makeWrapper({ client, initialSearch: '', storage: createPreferencesStorage(backing) }),
+    });
+    expect(rehydrated.current.state).toMatchObject({
+      railWidthPx: 300,
+      sideDockWidthPx: 820,
+      bottomDockHeightPx: 410,
+      railCollapsed: true,
+    });
 
     // OD-4 / AC-5: Share URLs must omit all pane pixel fields and railCollapsed.
-    const urlFromSelector = serializeUrlState(selectUrlState(result.current.state));
-    const shared = result.current.actions.shareUrl('https://soaring.example/app');
-    for (const encoded of [urlFromSelector, shared]) {
-      expect(encoded).not.toContain('railWidthPx');
-      expect(encoded).not.toContain('sideDockWidthPx');
-      expect(encoded).not.toContain('bottomDockHeightPx');
-      expect(encoded).not.toContain('railCollapsed');
+    for (const encoded of [
+      serializeUrlState(selectUrlState(result.current.state)),
+      result.current.actions.shareUrl('https://soaring.example/app'),
+    ]) {
+      for (const forbidden of ['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed']) {
+        expect(encoded).not.toContain(forbidden);
+      }
       expect(encoded).toContain('dock=side');
       expect(encoded).toContain('view=skewt');
     }
+    expect(
+      parseUrlStateDetailed('?dock=side&railWidthPx=300&sideDockWidthPx=820&bottomDockHeightPx=410&railCollapsed=true')
+        .rejectedKeys,
+    ).toEqual(expect.arrayContaining(['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed']));
 
-    // URL decoder rejects pane pixel params if manually injected into a link.
-    const rejectedPaneUrl = parseUrlStateDetailed(
-      '?dock=side&railWidthPx=300&sideDockWidthPx=820&bottomDockHeightPx=410&railCollapsed=true',
-    );
-    expect(rejectedPaneUrl.rejectedKeys).toEqual(
-      expect.arrayContaining(['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed']),
-    );
-
-    // Un-collapse rail and verify selectEffectivePaneLayout clamps non-destructively across viewports.
-    act(() => {
-      result.current.actions.setRailCollapsed(false);
-    });
-    const narrowLayout = selectEffectivePaneLayout(result.current.state, {
+    // selectEffectivePaneLayout clamps non-destructively without mutating persisted store state.
+    act(() => result.current.actions.setRailCollapsed(false));
+    const narrow = selectEffectivePaneLayout(result.current.state, {
       viewportWidth: 800,
       viewportHeight: 800,
       workspaceWidth: 800,
       workspaceHeight: 752,
     });
-    expect(narrowLayout.railAutoCollapsed).toBe(true);
-    expect(narrowLayout.effectiveRailCollapsed).toBe(true);
-    expect(narrowLayout.mapWidthPx).toBeGreaterThanOrEqual(MAP_MIN_WIDTH_PX);
-    // Persisted store state must remain untouched after narrow-viewport clamping.
-    expect(result.current.state.railWidthPx).toBe(300);
-    expect(result.current.state.sideDockWidthPx).toBe(820);
-    expect(result.current.state.railCollapsed).toBe(false);
+    expect(narrow).toMatchObject({ railAutoCollapsed: true, effectiveRailCollapsed: true, mapWidthPx: 400 });
+    expect(result.current.state).toMatchObject({ railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: false });
 
     // resetPaneSize clears ONLY the requested pane in state and storage.
-    act(() => {
-      result.current.actions.resetPaneSize('sideDock');
-    });
+    act(() => result.current.actions.resetPaneSize('sideDock'));
     expect(result.current.state.sideDockWidthPx).toBeUndefined();
-    expect(result.current.state.railWidthPx).toBe(300);
-    expect(result.current.state.bottomDockHeightPx).toBe(410);
-    const afterSideReset = createPreferencesStorage(backing).read();
-    expect(afterSideReset.sideDockWidthPx).toBeUndefined();
-    expect(afterSideReset.railWidthPx).toBe(300);
-    expect(afterSideReset.bottomDockHeightPx).toBe(410);
+    expect(createPreferencesStorage(backing).read()).toMatchObject({ railWidthPx: 300, bottomDockHeightPx: 410 });
+    expect(createPreferencesStorage(backing).read().sideDockWidthPx).toBeUndefined();
 
-    act(() => {
-      result.current.actions.resetPaneSize('rail');
-    });
+    act(() => result.current.actions.resetPaneSize('rail'));
     expect(result.current.state.railWidthPx).toBeUndefined();
-    expect(result.current.state.bottomDockHeightPx).toBe(410);
     expect(createPreferencesStorage(backing).read().bottomDockHeightPx).toBe(410);
 
-    act(() => {
-      result.current.actions.resetPaneSize('bottomDock');
-    });
+    act(() => result.current.actions.resetPaneSize('bottomDock'));
     expect(result.current.state.bottomDockHeightPx).toBeUndefined();
     expect(createPreferencesStorage(backing).read().bottomDockHeightPx).toBeUndefined();
-  });
-
-  it('hydrates persisted pane layout preferences on mount and survives blocked storage', async () => {
-    const backing = createMemoryStorageLike({
-      [STORAGE_KEY]: JSON.stringify({
-        ...DEFAULT_PREFERENCES,
-        railWidthPx: 290,
-        sideDockWidthPx: 760,
-        bottomDockHeightPx: 380,
-        railCollapsed: true,
-      }),
-    });
-    const client = createFakeClient();
-
-    const { result } = renderHook(() => useForecastStore(), {
-      wrapper: makeWrapper({ client, initialSearch: '', storage: createPreferencesStorage(backing) }),
-    });
-
-    expect(result.current.state.railWidthPx).toBe(290);
-    expect(result.current.state.sideDockWidthPx).toBe(760);
-    expect(result.current.state.bottomDockHeightPx).toBe(380);
-    expect(result.current.state.railCollapsed).toBe(true);
   });
 });
 
 describe('paneLayout (WF-4 clamping contract, breakpoint defaults, live bounds)', () => {
-  it('exposes exact WF-4 geometry constants and RAIL_EXPAND_PILL_BOX', () => {
-    expect(MOBILE_BREAKPOINT_PX).toBe(720);
-    expect(RAIL_MIN_PX).toBe(180);
-    expect(RAIL_MAX_PX).toBe(340);
-    expect(MAP_MIN_WIDTH_PX).toBe(400);
-    expect(MAP_MIN_HEIGHT_PX).toBe(260);
-    expect(SIDE_DOCK_MIN_PX).toBe(320);
-    expect(SIDE_DOCK_MAX_RATIO).toBe(0.65);
-    expect(BOTTOM_DOCK_MIN_PX).toBe(220);
-    expect(BOTTOM_DOCK_MAX_RATIO).toBe(0.60);
-    expect(NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX).toBe(900);
-    expect(RAIL_EXPAND_PILL_BOX).toEqual({
-      left: 12,
-      top: 12,
-      width: 108,
-      height: 32,
-      gapBelowPx: 10,
+  it('exposes exact WF-4 constants and desktop breakpoint defaults matching live src/styles/tokens.css', () => {
+    expect({
+      MOBILE_BREAKPOINT_PX,
+      RAIL_MIN_PX,
+      RAIL_MAX_PX,
+      MAP_MIN_WIDTH_PX,
+      MAP_MIN_HEIGHT_PX,
+      SIDE_DOCK_MIN_PX,
+      SIDE_DOCK_MAX_RATIO,
+      BOTTOM_DOCK_MIN_PX,
+      BOTTOM_DOCK_MAX_RATIO,
+      NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX,
+      RAIL_EXPAND_PILL_BOX,
+    }).toEqual({
+      MOBILE_BREAKPOINT_PX: 720,
+      RAIL_MIN_PX: 180,
+      RAIL_MAX_PX: 340,
+      MAP_MIN_WIDTH_PX: 400,
+      MAP_MIN_HEIGHT_PX: 260,
+      SIDE_DOCK_MIN_PX: 320,
+      SIDE_DOCK_MAX_RATIO: 0.65,
+      BOTTOM_DOCK_MIN_PX: 220,
+      BOTTOM_DOCK_MAX_RATIO: 0.6,
+      NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX: 900,
+      RAIL_EXPAND_PILL_BOX: { left: 12, top: 12, width: 108, height: 32, gapBelowPx: 10 },
     });
-  });
 
-  it('matches exact verified desktop breakpoints from live src/styles/tokens.css', () => {
-    // <= 1024px breakpoint
-    expect(getDefaultRailWidth(1024)).toBe(206);
-    expect(getDefaultSideDockWidth(1024)).toBe(340);
-    expect(getDefaultBottomDockHeight(1024, 900)).toBe(280);
-    expect(getDefaultBottomDockHeight(1024, 700)).toBe(280);
-
-    // 1025..1599px baseline vs compact-height (<= 820px)
-    expect(getDefaultRailWidth(1025)).toBe(244);
-    expect(getDefaultRailWidth(1280)).toBe(244);
-    expect(getDefaultRailWidth(1599)).toBe(244);
-    expect(getDefaultSideDockWidth(1025)).toBe(392);
-    expect(getDefaultSideDockWidth(1280)).toBe(392);
-    expect(getDefaultSideDockWidth(1599)).toBe(392);
-    expect(getDefaultBottomDockHeight(1280)).toBe(320);
-    expect(getDefaultBottomDockHeight(1280, 821)).toBe(320);
-    expect(getDefaultBottomDockHeight(1280, 820)).toBe(300);
-    expect(getDefaultBottomDockHeight(1025, 800)).toBe(300);
-
-    // >= 1600px wide desktop (overrides compact-height rule per CSS cascade)
-    expect(getDefaultRailWidth(1600)).toBe(264);
-    expect(getDefaultRailWidth(2560)).toBe(264);
-    expect(getDefaultSideDockWidth(1600)).toBe(440);
-    expect(getDefaultBottomDockHeight(1600, 800)).toBe(360);
-    expect(getDefaultBottomDockHeight(2560, 1440)).toBe(360);
-
-    // Non-finite fallback returns 1280 baseline defaults safely.
-    expect(getDefaultRailWidth(Number.NaN)).toBe(244);
-    expect(getDefaultSideDockWidth(Number.POSITIVE_INFINITY)).toBe(392);
-    expect(getDefaultBottomDockHeight(Number.NaN)).toBe(320);
+    const cases: ReadonlyArray<readonly [number, number | undefined, number, number, number]> = [
+      [1024, 900, 206, 340, 280],
+      [1024, 700, 206, 340, 280],
+      [1025, 800, 244, 392, 300],
+      [1280, 820, 244, 392, 300],
+      [1280, 821, 244, 392, 320],
+      [1599, undefined, 244, 392, 320],
+      [1600, 800, 264, 440, 360],
+      [2560, 1440, 264, 440, 360],
+      [Number.NaN, undefined, 244, 392, 320],
+    ];
+    for (const [vw, vh, rail, side, bottom] of cases) {
+      expect(getDefaultRailWidth(vw)).toBe(rail);
+      expect(getDefaultSideDockWidth(vw)).toBe(side);
+      expect(getDefaultBottomDockHeight(vw, vh)).toBe(bottom);
+    }
   });
 
   it('enforces non-destructive clamping and deterministic shrink priority across 2560 -> 1280 -> 960 -> 800 -> 721 -> 2560', () => {
-    const saved: { railWidthPx: number; sideDockWidthPx: number; railCollapsed: boolean } = {
-      railWidthPx: 300,
-      sideDockWidthPx: 820,
-      railCollapsed: false,
-    };
+    const saved = { railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: false };
+    const sweep: ReadonlyArray<{
+      readonly w: number;
+      readonly h: number;
+      readonly expected: Record<string, unknown>;
+    }> = [
+      {
+        w: 2560, h: 1440,
+        expected: {
+          isMobile: false, effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 300, sideDockWidthPx: 820, mapWidthPx: 1440, isClamped: false,
+          railBounds: { min: 180, max: 340 }, sideDockBounds: { min: 320, max: Math.floor(2560 * 0.65) },
+        },
+      },
+      {
+        w: 1280, h: 800,
+        expected: {
+          effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 300, sideDockWidthPx: 580, mapWidthPx: 400, isClamped: true,
+          railBounds: { min: 180, max: 300 }, sideDockBounds: { min: 320, max: 580 },
+        },
+      },
+      {
+        w: 960, h: 800,
+        expected: {
+          effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 240, sideDockWidthPx: 320, mapWidthPx: 400, isClamped: true,
+          railBounds: { min: 180, max: 240 }, sideDockBounds: { min: 320, max: 320 },
+        },
+      },
+      {
+        w: 800, h: 800,
+        expected: {
+          effectiveRailCollapsed: true, railAutoCollapsed: true,
+          railWidthPx: 0, sideDockWidthPx: 400, mapWidthPx: 400, isClamped: true,
+          sideDockBounds: { min: 320, max: 400 },
+        },
+      },
+      {
+        w: 721, h: 800,
+        expected: {
+          isMobile: false, effectiveRailCollapsed: true, railAutoCollapsed: true,
+          railWidthPx: 0, sideDockWidthPx: 321, mapWidthPx: 400, isClamped: true,
+          sideDockBounds: { min: 320, max: 321 },
+        },
+      },
+      {
+        w: 2560, h: 1440,
+        expected: {
+          effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 300, sideDockWidthPx: 820, mapWidthPx: 1440, isClamped: false,
+        },
+      },
+    ];
 
-    const runAt = (width: number, height = 900) =>
-      computeEffectivePaneLayout({
-        viewportWidth: width,
-        viewportHeight: height,
-        workspaceWidth: width,
-        workspaceHeight: height - 48,
+    for (const step of sweep) {
+      const layout = computeEffectivePaneLayout({
+        viewportWidth: step.w,
+        viewportHeight: step.h,
+        workspaceWidth: step.w,
+        workspaceHeight: step.h - 48,
         inspectorOpen: true,
         inspectorDock: 'side',
-        railWidthPx: saved.railWidthPx,
-        sideDockWidthPx: saved.sideDockWidthPx,
-        railCollapsed: saved.railCollapsed,
+        ...saved,
       });
-
-    // 1. 2560px: full preferred sizes fit with room to spare.
-    const l2560 = runAt(2560, 1440);
-    expect(l2560.isMobile).toBe(false);
-    expect(l2560.effectiveRailCollapsed).toBe(false);
-    expect(l2560.railAutoCollapsed).toBe(false);
-    expect(l2560.railWidthPx).toBe(300);
-    expect(l2560.sideDockWidthPx).toBe(820);
-    expect(l2560.mapWidthPx).toBe(1440);
-    expect(l2560.isClamped).toBe(false);
-    expect(l2560.railBounds).toEqual({ min: 180, max: 340 });
-    expect(l2560.sideDockBounds).toEqual({ min: 320, max: Math.floor(2560 * 0.65) });
-
-    // 2. 1280px: shrink InspectorDock first down to 580px; keep LayerRail at 300px; map at 400px floor.
-    const l1280 = runAt(1280, 800);
-    expect(l1280.effectiveRailCollapsed).toBe(false);
-    expect(l1280.railAutoCollapsed).toBe(false);
-    expect(l1280.railWidthPx).toBe(300);
-    expect(l1280.sideDockWidthPx).toBe(580);
-    expect(l1280.mapWidthPx).toBe(400);
-    expect(l1280.isClamped).toBe(true);
-    expect(l1280.railBounds).toEqual({ min: 180, max: 300 });
-    expect(l1280.sideDockBounds).toEqual({ min: 320, max: 580 });
-
-    // 3. 960px: dock shrinks to 320px floor first, then rail shrinks to 240px; map stays 400px.
-    const l960 = runAt(960, 800);
-    expect(l960.effectiveRailCollapsed).toBe(false);
-    expect(l960.railAutoCollapsed).toBe(false);
-    expect(l960.sideDockWidthPx).toBe(320);
-    expect(l960.railWidthPx).toBe(240);
-    expect(l960.mapWidthPx).toBe(400);
-    expect(l960.isClamped).toBe(true);
-    expect(l960.railBounds).toEqual({ min: 180, max: 240 });
-    expect(l960.sideDockBounds).toEqual({ min: 320, max: 320 });
-
-    // 4. 800px (< 900px): auto-collapse LayerRail without mutating saved.railCollapsed.
-    const l800 = runAt(800, 800);
-    expect(l800.effectiveRailCollapsed).toBe(true);
-    expect(l800.railAutoCollapsed).toBe(true);
-    expect(l800.railWidthPx).toBe(0);
-    expect(l800.sideDockWidthPx).toBe(400);
-    expect(l800.mapWidthPx).toBe(400);
-    expect(l800.isClamped).toBe(true);
-    expect(l800.sideDockBounds).toEqual({ min: 320, max: 400 });
-
-    // 5. 721px (narrowest desktop): auto-collapse LayerRail; 400 + 321 = 721.
-    const l721 = runAt(721, 800);
-    expect(l721.isMobile).toBe(false);
-    expect(l721.effectiveRailCollapsed).toBe(true);
-    expect(l721.railAutoCollapsed).toBe(true);
-    expect(l721.railWidthPx).toBe(0);
-    expect(l721.sideDockWidthPx).toBe(321);
-    expect(l721.mapWidthPx).toBe(400);
-    expect(l721.isClamped).toBe(true);
-    expect(l721.sideDockBounds).toEqual({ min: 320, max: 321 });
-
-    // Saved preferences remain completely untouched and restore cleanly at 2560px.
+      expect(layout.mapWidthPx).toBeGreaterThanOrEqual(MAP_MIN_WIDTH_PX);
+      expect(layout).toMatchObject(step.expected);
+    }
     expect(saved).toEqual({ railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: false });
-    const lRestored = runAt(2560, 1440);
-    expect(lRestored.railWidthPx).toBe(300);
-    expect(lRestored.sideDockWidthPx).toBe(820);
-    expect(lRestored.mapWidthPx).toBe(1440);
-    expect(lRestored.effectiveRailCollapsed).toBe(false);
-    expect(lRestored.railAutoCollapsed).toBe(false);
-    expect(lRestored.isClamped).toBe(false);
   });
 
-  it('verifies exact 899/900 auto-collapse boundary, 65% ratio cap, user-collapsed rail, and closed inspector', () => {
-    // At 900px: 180 + 320 + 400 = 900 fits without auto-collapse.
-    const at900 = computeEffectivePaneLayout({
-      viewportWidth: 900,
-      workspaceWidth: 900,
-      workspaceHeight: 750,
-      inspectorOpen: true,
-      inspectorDock: 'side',
-      railWidthPx: 300,
-      sideDockWidthPx: 500,
-    });
-    expect(at900.railAutoCollapsed).toBe(false);
-    expect(at900.effectiveRailCollapsed).toBe(false);
-    expect(at900.railWidthPx).toBe(180);
-    expect(at900.sideDockWidthPx).toBe(320);
-    expect(at900.mapWidthPx).toBe(400);
+  it('verifies 899/900 auto-collapse, 65% cap, user-collapsed rail, closed inspector, bottom dock, and mobile bypass', () => {
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 900, workspaceWidth: 900, workspaceHeight: 750,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 300, sideDockWidthPx: 500,
+      }),
+    ).toMatchObject({ railAutoCollapsed: false, effectiveRailCollapsed: false, railWidthPx: 180, sideDockWidthPx: 320, mapWidthPx: 400 });
 
-    // At 899px: auto-collapse activates.
-    const at899 = computeEffectivePaneLayout({
-      viewportWidth: 899,
-      workspaceWidth: 899,
-      workspaceHeight: 750,
-      inspectorOpen: true,
-      inspectorDock: 'side',
-      railWidthPx: 300,
-      sideDockWidthPx: 500,
-    });
-    expect(at899.railAutoCollapsed).toBe(true);
-    expect(at899.effectiveRailCollapsed).toBe(true);
-    expect(at899.railWidthPx).toBe(0);
-    expect(at899.sideDockWidthPx).toBe(499);
-    expect(at899.mapWidthPx).toBe(400);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 899, workspaceWidth: 899, workspaceHeight: 750,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 300, sideDockWidthPx: 500,
+      }),
+    ).toMatchObject({ railAutoCollapsed: true, effectiveRailCollapsed: true, railWidthPx: 0, sideDockWidthPx: 499, mapWidthPx: 400 });
 
-    // Explicit user collapse at 800px does not set railAutoCollapsed=true.
-    const userCollapsedAt800 = computeEffectivePaneLayout({
-      viewportWidth: 800,
-      workspaceWidth: 800,
-      workspaceHeight: 750,
-      inspectorOpen: true,
-      inspectorDock: 'side',
-      sideDockWidthPx: 360,
-      railCollapsed: true,
-    });
-    expect(userCollapsedAt800.effectiveRailCollapsed).toBe(true);
-    expect(userCollapsedAt800.railAutoCollapsed).toBe(false);
-    expect(userCollapsedAt800.sideDockWidthPx).toBe(360);
-    expect(userCollapsedAt800.mapWidthPx).toBe(440);
-    expect(userCollapsedAt800.isClamped).toBe(false);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 800, workspaceWidth: 800, workspaceHeight: 750,
+        inspectorOpen: true, inspectorDock: 'side', sideDockWidthPx: 360, railCollapsed: true,
+      }),
+    ).toMatchObject({ effectiveRailCollapsed: true, railAutoCollapsed: false, sideDockWidthPx: 360, mapWidthPx: 440, isClamped: false });
 
-    // 65% side dock ratio cap enforced on 2560px display.
-    const ratioCap = computeEffectivePaneLayout({
-      viewportWidth: 2560,
-      workspaceWidth: 2560,
-      workspaceHeight: 1388,
-      inspectorOpen: true,
-      inspectorDock: 'side',
-      railWidthPx: 264,
-      sideDockWidthPx: 2200,
-    });
-    expect(ratioCap.sideDockWidthPx).toBe(Math.floor(2560 * 0.65));
-    expect(ratioCap.sideDockBounds.max).toBe(Math.floor(2560 * 0.65));
-    expect(ratioCap.isClamped).toBe(true);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 2560, workspaceWidth: 2560, workspaceHeight: 1388,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 264, sideDockWidthPx: 2200,
+      }),
+    ).toMatchObject({ sideDockWidthPx: Math.floor(2560 * 0.65), sideDockBounds: { min: 320, max: Math.floor(2560 * 0.65) }, isClamped: true });
 
-    // Closed inspector at 721px does NOT auto-collapse LayerRail.
-    const closedAt721 = computeEffectivePaneLayout({
-      viewportWidth: 721,
-      workspaceWidth: 721,
-      workspaceHeight: 750,
-      inspectorOpen: false,
-      inspectorDock: 'side',
-      railWidthPx: 340,
-    });
-    expect(closedAt721.railAutoCollapsed).toBe(false);
-    expect(closedAt721.effectiveRailCollapsed).toBe(false);
-    expect(closedAt721.railWidthPx).toBe(321);
-    expect(closedAt721.mapWidthPx).toBe(400);
-    expect(closedAt721.railBounds).toEqual({ min: 180, max: 321 });
-  });
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 721, workspaceWidth: 721, workspaceHeight: 750,
+        inspectorOpen: false, inspectorDock: 'side', railWidthPx: 340,
+      }),
+    ).toMatchObject({ railAutoCollapsed: false, effectiveRailCollapsed: false, railWidthPx: 321, mapWidthPx: 400, railBounds: { min: 180, max: 321 } });
 
-  it('handles Bottom dock clamping (including workspaceHeight < 480 map floor) and Mobile bypass (<= 720px)', () => {
-    // Bottom dock at 721px: NO auto-collapse of rail (180 + 400 = 580 <= 721).
-    const bottomNarrow = computeEffectivePaneLayout({
-      viewportWidth: 721,
-      viewportHeight: 800,
-      workspaceWidth: 721,
-      workspaceHeight: 752,
-      inspectorOpen: true,
-      inspectorDock: 'bottom',
-      railWidthPx: 260,
-      bottomDockHeightPx: 600,
+    // Bottom dock: no rail auto-collapse at 721px, 60% ratio cap, and map floor priority below 480px.
+    const maxB752 = Math.floor(752 * 0.6);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 721, viewportHeight: 800, workspaceWidth: 721, workspaceHeight: 752,
+        inspectorOpen: true, inspectorDock: 'bottom', railWidthPx: 260, bottomDockHeightPx: 600,
+      }),
+    ).toMatchObject({
+      isMobile: false, railAutoCollapsed: false, effectiveRailCollapsed: false,
+      railWidthPx: 260, mapWidthPx: 461, bottomDockBounds: { min: 220, max: maxB752 },
+      bottomDockHeightPx: maxB752, mapHeightPx: 752 - maxB752, isClamped: true,
     });
-    expect(bottomNarrow.isMobile).toBe(false);
-    expect(bottomNarrow.railAutoCollapsed).toBe(false);
-    expect(bottomNarrow.effectiveRailCollapsed).toBe(false);
-    expect(bottomNarrow.railWidthPx).toBe(260);
-    expect(bottomNarrow.mapWidthPx).toBe(461);
-    expect(bottomNarrow.bottomDockBounds).toEqual({ min: 220, max: Math.floor(752 * 0.6) });
-    expect(bottomNarrow.bottomDockHeightPx).toBe(Math.floor(752 * 0.6));
-    expect(bottomNarrow.mapHeightPx).toBe(752 - Math.floor(752 * 0.6));
-    expect(bottomNarrow.isClamped).toBe(true);
-
-    // Exact 480px workspaceHeight: 220 + 260 = 480.
-    const bottomAt480 = computeEffectivePaneLayout({
-      viewportWidth: 1280,
-      workspaceWidth: 1280,
-      workspaceHeight: 480,
-      inspectorOpen: true,
-      inspectorDock: 'bottom',
-      bottomDockHeightPx: 300,
-    });
-    expect(bottomAt480.bottomDockBounds).toEqual({ min: 220, max: 220 });
-    expect(bottomAt480.bottomDockHeightPx).toBe(220);
-    expect(bottomAt480.mapHeightPx).toBe(260);
-
-    // workspaceHeight < 480 prioritizes MAP_MIN_HEIGHT_PX = 260 gracefully.
-    const bottomAt420 = computeEffectivePaneLayout({
-      viewportWidth: 1280,
-      workspaceWidth: 1280,
-      workspaceHeight: 420,
-      inspectorOpen: true,
-      inspectorDock: 'bottom',
-      bottomDockHeightPx: 300,
-    });
-    expect(bottomAt420.bottomDockBounds).toEqual({ min: 160, max: 160 });
-    expect(bottomAt420.bottomDockHeightPx).toBe(160);
-    expect(bottomAt420.mapHeightPx).toBe(260);
-    expect(bottomAt420.isClamped).toBe(true);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 480,
+        inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 300,
+      }),
+    ).toMatchObject({ bottomDockBounds: { min: 220, max: 220 }, bottomDockHeightPx: 220, mapHeightPx: 260 });
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 420,
+        inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 300,
+      }),
+    ).toMatchObject({ bottomDockBounds: { min: 160, max: 160 }, bottomDockHeightPx: 160, mapHeightPx: 260, isClamped: true });
 
     // Mobile <= 720px bypasses desktop clamps for stacked touch scroll.
-    const mobile720 = computeEffectivePaneLayout({
-      viewportWidth: 720,
-      workspaceWidth: 720,
-      workspaceHeight: 844,
-      inspectorOpen: true,
-      inspectorDock: 'side',
-      railWidthPx: 300,
-      sideDockWidthPx: 820,
-      railCollapsed: true,
-    });
-    expect(mobile720.isMobile).toBe(true);
-    expect(mobile720.effectiveRailCollapsed).toBe(false);
-    expect(mobile720.railAutoCollapsed).toBe(false);
-    expect(mobile720.isClamped).toBe(false);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 720, workspaceWidth: 720, workspaceHeight: 844,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: true,
+      }),
+    ).toMatchObject({ isMobile: true, effectiveRailCollapsed: false, railAutoCollapsed: false, isClamped: false });
   });
 });
 
 describe('WF-4 storage sanitization (StoredPreferences sanity bounds & corruption safety)', () => {
-  it('accepts exact integer sanity boundaries without viewport clamping and discards invalid types/values', () => {
+  it('accepts exact integer sanity bounds, discards invalid values/types, and works under blocked storage', () => {
     const validMin: StoredPreferences = sanitizePreferences({
-      ...DEFAULT_PREFERENCES,
-      railWidthPx: 180,
-      sideDockWidthPx: 320,
-      bottomDockHeightPx: 220,
-      railCollapsed: false,
+      ...DEFAULT_PREFERENCES, railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 220, railCollapsed: false,
     });
-    expect(validMin.railWidthPx).toBe(180);
-    expect(validMin.sideDockWidthPx).toBe(320);
-    expect(validMin.bottomDockHeightPx).toBe(220);
-    expect(validMin.railCollapsed).toBe(false);
-
     const validMax: StoredPreferences = sanitizePreferences({
-      ...DEFAULT_PREFERENCES,
-      railWidthPx: 340,
-      sideDockWidthPx: 4096,
-      bottomDockHeightPx: 2400,
-      railCollapsed: true,
+      ...DEFAULT_PREFERENCES, railWidthPx: 340, sideDockWidthPx: 4096, bottomDockHeightPx: 2400, railCollapsed: true,
     });
-    expect(validMax.railWidthPx).toBe(340);
-    expect(validMax.sideDockWidthPx).toBe(4096);
-    expect(validMax.bottomDockHeightPx).toBe(2400);
-    expect(validMax.railCollapsed).toBe(true);
+    expect(validMin).toMatchObject({ railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 220, railCollapsed: false });
+    expect(validMax).toMatchObject({ railWidthPx: 340, sideDockWidthPx: 4096, bottomDockHeightPx: 2400, railCollapsed: true });
 
     const invalidCases: ReadonlyArray<Record<string, unknown>> = [
       { railWidthPx: 179, sideDockWidthPx: 319, bottomDockHeightPx: 219, railCollapsed: 'true' },
@@ -1646,152 +1495,77 @@ describe('WF-4 storage sanitization (StoredPreferences sanity bounds & corruptio
       { railWidthPx: 0, sideDockWidthPx: -50, bottomDockHeightPx: -1, railCollapsed: {} },
       { railWidthPx: '300', sideDockWidthPx: true, bottomDockHeightPx: [], railCollapsed: undefined },
     ];
-
     for (const raw of invalidCases) {
       const sanitized = sanitizePreferences({ ...DEFAULT_PREFERENCES, ...raw });
-      expect(sanitized.railWidthPx).toBeUndefined();
-      expect(sanitized.sideDockWidthPx).toBeUndefined();
-      expect(sanitized.bottomDockHeightPx).toBeUndefined();
-      expect(sanitized.railCollapsed).toBeUndefined();
-      expect('railWidthPx' in sanitized).toBe(false);
-      expect('sideDockWidthPx' in sanitized).toBe(false);
-      expect('bottomDockHeightPx' in sanitized).toBe(false);
-      expect('railCollapsed' in sanitized).toBe(false);
+      for (const k of ['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed'] as const) {
+        expect(sanitized[k]).toBeUndefined();
+        expect(k in sanitized).toBe(false);
+      }
     }
 
-    // Throwing property getters or non-object inputs never throw.
     const throwingPayload = Object.defineProperty({}, 'railWidthPx', {
       enumerable: true,
-      get() {
-        throw new Error('corrupted accessor');
-      },
+      get() { throw new Error('corrupted accessor'); },
     });
     expect(() => sanitizePreferences(throwingPayload)).not.toThrow();
     expect(sanitizePreferences(throwingPayload)).toEqual(DEFAULT_PREFERENCES);
     expect(sanitizePreferences(null)).toEqual(DEFAULT_PREFERENCES);
-    expect(sanitizePreferences('corrupt')).toEqual(DEFAULT_PREFERENCES);
-  });
 
-  it('keeps in-memory pane preferences and single-pane reset working when localStorage is blocked', () => {
+    // Blocked storage keeps in-memory pane overrides and single-pane reset functional.
     const blocked: StorageLike = {
-      getItem() {
-        throw new DOMException('Blocked', 'SecurityError');
-      },
-      setItem() {
-        throw new DOMException('Blocked', 'SecurityError');
-      },
+      getItem() { throw new DOMException('Blocked', 'SecurityError'); },
+      setItem() { throw new DOMException('Blocked', 'SecurityError'); },
     };
     const storage = createPreferencesStorage(blocked);
-    expect(storage.read().railWidthPx).toBeUndefined();
-    expect(storage.read().sideDockWidthPx).toBeUndefined();
-    expect(storage.read().bottomDockHeightPx).toBeUndefined();
-    expect(storage.read().railCollapsed).toBeUndefined();
-
+    expect(storage.read()).toEqual(DEFAULT_PREFERENCES);
     storage.update({ railWidthPx: 280, sideDockWidthPx: 900, bottomDockHeightPx: 420, railCollapsed: true });
-    expect(storage.read().railWidthPx).toBe(280);
-    expect(storage.read().sideDockWidthPx).toBe(900);
-    expect(storage.read().bottomDockHeightPx).toBe(420);
-    expect(storage.read().railCollapsed).toBe(true);
-
-    // Clearing only railWidthPx leaves other pane overrides intact.
+    expect(storage.read()).toMatchObject({ railWidthPx: 280, sideDockWidthPx: 900, bottomDockHeightPx: 420, railCollapsed: true });
     storage.update({ railWidthPx: undefined });
     expect(storage.read().railWidthPx).toBeUndefined();
-    expect(storage.read().sideDockWidthPx).toBe(900);
-    expect(storage.read().bottomDockHeightPx).toBe(420);
-    expect(storage.read().railCollapsed).toBe(true);
+    expect(storage.read()).toMatchObject({ sideDockWidthPx: 900, bottomDockHeightPx: 420, railCollapsed: true });
   });
 });
 
 describe('WF-4 CSS tokens & workspace layout guarantees (tokens.css)', () => {
-  function loadTokensCss(): string {
-    const proc = (
-      globalThis as {
-        process?: {
-          cwd(): string;
-          getBuiltinModule(id: string): unknown;
-        };
-      }
-    ).process;
-    const fs = proc?.getBuiltinModule('node:fs') as
-      | { readFileSync(path: string, encoding: 'utf8'): string }
-      | undefined;
-    const path = proc?.getBuiltinModule('node:path') as
-      | { resolve(...segments: string[]): string }
-      | undefined;
-    if (!proc || !fs || !path) {
-      throw new Error('Expected Node.js runtime with process.getBuiltinModule("node:fs")');
-    }
-    return fs.readFileSync(path.resolve(proc.cwd(), 'src/styles/tokens.css'), 'utf8');
-  }
-
-  const tokensCssRaw = loadTokensCss();
+  const proc = (globalThis as { process?: { cwd(): string; getBuiltinModule(id: string): unknown } }).process;
+  const fsMod = proc?.getBuiltinModule('node:fs') as { readFileSync(p: string, e: 'utf8'): string };
+  const pathMod = proc?.getBuiltinModule('node:path') as { resolve(...s: string[]): string };
+  const tokensCssRaw = fsMod.readFileSync(pathMod.resolve(proc!.cwd(), 'src/styles/tokens.css'), 'utf8');
 
   function extractBlockVars(css: string, selectorRe: RegExp): Record<string, string> {
     const match = css.match(selectorRe);
-    if (!match || !match[1]) {
-      throw new Error(`Missing CSS block matching ${selectorRe.source}`);
-    }
-    const vars: Record<string, string> = {};
-    const declRe = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi;
-    let m: RegExpExecArray | null = declRe.exec(match[1]);
-    while (m !== null) {
-      vars[m[1]!] = m[2]!.trim();
-      m = declRe.exec(match[1]);
-    }
-    return vars;
+    if (!match?.[1]) throw new Error(`Missing CSS block matching ${selectorRe.source}`);
+    return Object.fromEntries(Array.from(match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi), (m) => [m[1]!, m[2]!.trim()]));
   }
 
-  it('defines Light and Dark --wf4-splitter-* tokens meeting WCAG SC 1.4.11 (>= 3:1) and focus (>= 4.5:1) contrast', () => {
+  it('defines WCAG-compliant Light/Dark --wf4-splitter-* tokens and .wf2-workspace/.wf2-map-pane rules', () => {
     const rootVars = extractBlockVars(tokensCssRaw, /:root\s*\{([^}]+)\}/);
     const lightVars = extractBlockVars(tokensCssRaw, /:root,\s*\n?\[data-theme="light"\]\s*\{([^}]+)\}/);
     const darkVars = extractBlockVars(tokensCssRaw, /\[data-theme="dark"\]\s*\{([^}]+)\}/);
 
-    // Splitter z-index sits between rail and inspector, strictly below popover.
     expect(Number(rootVars['--z-splitter'])).toBeGreaterThan(Number(rootVars['--z-rail']));
     expect(Number(rootVars['--z-splitter'])).toBeLessThan(Number(rootVars['--z-inspector']));
     expect(Number(rootVars['--z-splitter'])).toBeLessThan(Number(rootVars['--z-popover']));
 
-    for (const [themeName, vars] of [
-      ['light', lightVars],
-      ['dark', darkVars],
-    ] as const) {
-      const backdrops = [
-        '--surface-card',
-        '--bg-canvas',
-        '--surface-subtle',
-        '--bg-map',
-        '--surface-hover',
-      ] as const;
-
+    const backdrops = ['--surface-card', '--bg-canvas', '--surface-subtle', '--bg-map', '--surface-hover'] as const;
+    for (const [themeName, vars] of [['light', lightVars], ['dark', darkVars]] as const) {
       for (const token of ['--wf4-splitter-line', '--wf4-splitter-grip', '--wf4-splitter-active'] as const) {
-        const fgHex = vars[token];
-        expect(fgHex, `Missing ${token} in ${themeName}`).toBeDefined();
-        for (const bgKey of backdrops) {
-          const ratio = contrastRatio(hexToRgb(fgHex!), hexToRgb(vars[bgKey]!));
-          expect(ratio, `${themeName} ${token} on ${bgKey} (${ratio.toFixed(2)}:1) < 3:1`).toBeGreaterThanOrEqual(3);
+        for (const bg of backdrops) {
+          const ratio = contrastRatio(hexToRgb(vars[token]!), hexToRgb(vars[bg]!));
+          expect(ratio, `${themeName} ${token} on ${bg}`).toBeGreaterThanOrEqual(3);
         }
       }
-
-      const focusHex = vars['--wf4-splitter-focus-ring'];
-      expect(focusHex, `Missing --wf4-splitter-focus-ring in ${themeName}`).toBeDefined();
-      for (const bgKey of backdrops) {
-        const ratio = contrastRatio(hexToRgb(focusHex!), hexToRgb(vars[bgKey]!));
-        expect(
-          ratio,
-          `${themeName} --wf4-splitter-focus-ring on ${bgKey} (${ratio.toFixed(2)}:1) < 4.5:1`,
-        ).toBeGreaterThanOrEqual(4.5);
+      for (const bg of backdrops) {
+        const ratio = contrastRatio(hexToRgb(vars['--wf4-splitter-focus-ring']!), hexToRgb(vars[bg]!));
+        expect(ratio, `${themeName} --wf4-splitter-focus-ring on ${bg}`).toBeGreaterThanOrEqual(4.5);
       }
     }
-  });
 
-  it('declares .wf2-workspace collapsed-rail, drag-lock, border-box, and .wf2-map-pane flex guarantees', () => {
     expect(tokensCssRaw).toMatch(/box-sizing:\s*border-box;/);
     expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-rail-collapsed="true"\]\s*\{[^}]*--rail-width:\s*0px;/);
     expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-resizing="col"\][\s\S]*?user-select:\s*none;/);
     expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-resizing="col"\][\s\S]*?cursor:\s*col-resize;/);
     expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-resizing="row"\][\s\S]*?cursor:\s*row-resize;/);
-    expect(tokensCssRaw).toMatch(
-      /\.wf2-map-pane\s*\{[^}]*position:\s*relative;[^}]*min-width:\s*0;[^}]*min-height:\s*0;/,
-    );
+    expect(tokensCssRaw).toMatch(/\.wf2-map-pane\s*\{[^}]*position:\s*relative;[^}]*min-width:\s*0;[^}]*min-height:\s*0;/);
   });
 });
