@@ -11,7 +11,6 @@
   flex-direction: column;
   flex-shrink: 0;
   position: relative;
-  z-index: var(--z-inspector, 22);
   min-width: 0;
   min-height: 0;
   overflow: visible;
@@ -245,12 +244,54 @@
   padding: 10px 12px;
 }
 
+.inspector-dock[data-dock="bottom"] .inspector-dock__header {
+  align-items: center;
+  padding: 4px 10px;
+  gap: 8px;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__title {
+  font-size: 13px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__sub {
+  margin-top: 0;
+  line-height: 1.25;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__seg-group {
+  padding: 1px;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__btn {
+  min-height: 24px;
+  padding: 2px 8px;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__tabs-bar {
+  padding: 3px 10px;
+}
+
 .inspector-dock[data-dock="bottom"] .inspector-dock__body {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 12px;
+  overflow-y: auto;
+  padding: 6px 10px;
+}
+
+.inspector-dock[data-dock="bottom"] .inspector-dock__footer {
+  padding: 4px 10px;
+  gap: 3px;
 }
 
 .inspector-dock__single {
@@ -367,6 +408,41 @@
     height: auto;
     border-left: 0;
     border-top: 1px solid var(--border-default);
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__header {
+    align-items: flex-start;
+    padding: 10px 12px 8px;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__heading {
+    display: block;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__title {
+    font-size: 14px;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__sub {
+    margin-top: 2px;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__seg-group {
+    padding: 2px;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__btn {
+    min-height: var(--control-min-height, 36px);
+    padding: 4px 9px;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__tabs-bar {
+    padding: 6px 12px;
+  }
+
+  .inspector-dock[data-dock="bottom"] .inspector-dock__footer {
+    padding: 8px 12px;
+    gap: 6px;
   }
 
   .inspector-dock[data-dock="bottom"] .inspector-dock__body,
