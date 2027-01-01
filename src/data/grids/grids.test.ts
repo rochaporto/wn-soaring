@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnsembleStat, GliderPolar, LayerGridRequest, SoaringLayer } from '../../contracts/forecast';
 import {
@@ -509,5 +510,159 @@ describe('samplePointMetrics zero-drift parity and boundary validation', () => {
         polar: 'jet' as GliderPolar,
       }),
     ).toThrow(RangeError);
+  });
+});
+
+describe('shared-physics caching, isolation, and sweep latency regression guards', () => {
+  it('preserves cache isolation and zero-drift parity across reverse-order multi-polar and OD/morning hours', () => {
+    const day = 4;
+    const opts = { stale: true };
+
+    // Request sibling polars/layers in reverse order (open -> club, hcrit -> wstar) across morning (08:00) and OD (16:00)
+    const pfdOpen = generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p50', polar: 'open' }, opts);
+    const hcrit16 = generateLayerGrid({ layer: 'hcrit', day, hour: 16, stat: 'p50', polar: '18m' }, opts);
+    const xcOpen16 = generateLayerGrid({ layer: 'xc', day, hour: 16, stat: 'p50', polar: 'open' }, opts);
+    const xcOpen08 = generateLayerGrid({ layer: 'xc', day, hour: 8, stat: 'p50', polar: 'open' }, opts);
+
+    // Early morning 08:00 has max wstar < 0.5 across all columns -> XC must be identically zero
+    expect(xcOpen08.maxValue).toBe(0);
+    expect(xcOpen08.values.every((v) => v === 0)).toBe(true);
+
+    // Mutating returned arrays must not poison cached siblings populated in the same shared pass
+    const origPfdOpen = pfdOpen.values[500];
+    const origHcrit16 = hcrit16.values[500];
+    const origXcOpen16 = xcOpen16.values[500];
+    pfdOpen.values[500] = origPfdOpen === 255 ? 0 : 255;
+    hcrit16.values[500] = origHcrit16 === 255 ? 0 : 255;
+    xcOpen16.values[500] = origXcOpen16 === 255 ? 0 : 255;
+
+    expect(
+      generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p50', polar: 'open' }, opts).values[500],
+    ).toBe(origPfdOpen);
+    expect(
+      generateLayerGrid({ layer: 'hcrit', day, hour: 16, stat: 'p50', polar: '18m' }, opts).values[500],
+    ).toBe(origHcrit16);
+    expect(
+      generateLayerGrid({ layer: 'xc', day, hour: 16, stat: 'p50', polar: 'open' }, opts).values[500],
+    ).toBe(origXcOpen16);
+
+    // Zero-drift parity with samplePointMetrics across all 4 polars, both hours, and p10/p50/p90
+    const checkPoints = [
+      ...CANONICAL_AIRFIELDS.map((af) => ({ lat: af.lat, lng: af.lng })),
+      { lat: 47.4, lng: 10.17 }, // OD spot center at hour 16
+      { lat: 44.0, lng: 15.5 }, // domain SE boundary
+    ];
+
+    const pfdByPolar = Object.fromEntries(
+      POLARS.map((polar) => [
+        polar,
+        {
+          p10: generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p10', polar }, opts),
+          p50: generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p50', polar }, opts),
+          p90: generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p90', polar }, opts),
+        },
+      ]),
+    ) as Record<GliderPolar, Record<'p10' | 'p50' | 'p90', ReturnType<typeof generateLayerGrid>>>;
+
+    const wstar16 = {
+      p10: generateLayerGrid({ layer: 'wstar', day, hour: 16, stat: 'p10', polar: '18m' }, opts),
+      p50: generateLayerGrid({ layer: 'wstar', day, hour: 16, stat: 'p50', polar: '18m' }, opts),
+      p90: generateLayerGrid({ layer: 'wstar', day, hour: 16, stat: 'p90', polar: '18m' }, opts),
+    };
+    const hcrit16Stats = {
+      p10: generateLayerGrid({ layer: 'hcrit', day, hour: 16, stat: 'p10', polar: '18m' }, opts),
+      p50: generateLayerGrid({ layer: 'hcrit', day, hour: 16, stat: 'p50', polar: '18m' }, opts),
+      p90: generateLayerGrid({ layer: 'hcrit', day, hour: 16, stat: 'p90', polar: '18m' }, opts),
+    };
+    const xc16ByPolar = Object.fromEntries(
+      POLARS.map((polar) => [
+        polar,
+        {
+          p10: generateLayerGrid({ layer: 'xc', day, hour: 16, stat: 'p10', polar }, opts),
+          p50: generateLayerGrid({ layer: 'xc', day, hour: 16, stat: 'p50', polar }, opts),
+          p90: generateLayerGrid({ layer: 'xc', day, hour: 16, stat: 'p90', polar }, opts),
+        },
+      ]),
+    ) as Record<GliderPolar, Record<'p10' | 'p50' | 'p90', ReturnType<typeof generateLayerGrid>>>;
+
+    const h08Idx = DAYLIGHT_HOURS.indexOf(8);
+    const h16Idx = DAYLIGHT_HOURS.indexOf(16);
+
+    for (const pt of checkPoints) {
+      const sample = samplePointMetrics(pt.lat, pt.lng, day, opts);
+      const idx = sample.cell!.index;
+
+      for (const polar of POLARS) {
+        expect(sample.pfd_by_polar[polar].p10).toBe(decodeLayerValue('pfd', pfdByPolar[polar].p10.values[idx], 'p10'));
+        expect(sample.pfd_by_polar[polar].p50).toBe(decodeLayerValue('pfd', pfdByPolar[polar].p50.values[idx], 'p50'));
+        expect(sample.pfd_by_polar[polar].p90).toBe(decodeLayerValue('pfd', pfdByPolar[polar].p90.values[idx], 'p90'));
+        expect(sample.xc_by_polar[polar][h08Idx]).toBe(0);
+        expect(sample.xc_p10_by_polar[polar][h16Idx]).toBe(
+          decodeLayerValue('xc', xc16ByPolar[polar].p10.values[idx], 'p10'),
+        );
+        expect(sample.xc_by_polar[polar][h16Idx]).toBe(
+          decodeLayerValue('xc', xc16ByPolar[polar].p50.values[idx], 'p50'),
+        );
+        expect(sample.xc_p90_by_polar[polar][h16Idx]).toBe(
+          decodeLayerValue('xc', xc16ByPolar[polar].p90.values[idx], 'p90'),
+        );
+      }
+
+      expect(sample.wstar_p10[h16Idx]).toBe(decodeLayerValue('wstar', wstar16.p10.values[idx], 'p10'));
+      expect(sample.wstar[h16Idx]).toBe(decodeLayerValue('wstar', wstar16.p50.values[idx], 'p50'));
+      expect(sample.wstar_p90[h16Idx]).toBe(decodeLayerValue('wstar', wstar16.p90.values[idx], 'p90'));
+      expect(sample.hcrit_p10_msl[h16Idx]).toBe(decodeLayerValue('hcrit', hcrit16Stats.p10.values[idx], 'p10'));
+      expect(sample.hcrit_msl[h16Idx]).toBe(decodeLayerValue('hcrit', hcrit16Stats.p50.values[idx], 'p50'));
+      expect(sample.hcrit_p90_msl[h16Idx]).toBe(decodeLayerValue('hcrit', hcrit16Stats.p90.values[idx], 'p90'));
+    }
+  });
+
+  it('keeps cold 21-member full-day sweeps and sibling polar/layer switches well below CI timeout budgets', () => {
+    // Use uncached (day: 3, stale: true) so every grid starts cold
+    const day = 3;
+    const opts = { stale: true };
+
+    const tSweepStart = performance.now();
+
+    const tColdPfdStart = performance.now();
+    generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p50', polar: '18m' }, opts);
+    const coldPfdMs = performance.now() - tColdPfdStart;
+
+    // Sibling PFD polars must reuse the shared daily pass from cache
+    const tSiblingPfdStart = performance.now();
+    for (const polar of ['club', '15m', 'open'] as const) {
+      generateLayerGrid({ layer: 'pfd', day, hour: 14, stat: 'p50', polar }, opts);
+    }
+    const siblingPfdMs = performance.now() - tSiblingPfdStart;
+
+    for (const hour of DAYLIGHT_HOURS) {
+      generateLayerGrid({ layer: 'wstar', day, hour, stat: 'p50', polar: '18m' }, opts);
+    }
+
+    // Sibling hcrit across all 12 hours must reuse the shared wstar+hcrit pass from cache
+    const tSiblingHcritStart = performance.now();
+    for (const hour of DAYLIGHT_HOURS) {
+      generateLayerGrid({ layer: 'hcrit', day, hour, stat: 'p50', polar: '18m' }, opts);
+    }
+    const siblingHcritMs = performance.now() - tSiblingHcritStart;
+
+    for (const hour of DAYLIGHT_HOURS) {
+      generateLayerGrid({ layer: 'xc', day, hour, stat: 'p50', polar: '18m' }, opts);
+    }
+
+    // Sibling XC polar across all 12 hours must reuse the shared 4-polar XC pass from cache
+    const tSiblingXcStart = performance.now();
+    for (const hour of DAYLIGHT_HOURS) {
+      generateLayerGrid({ layer: 'xc', day, hour, stat: 'p50', polar: 'club' }, opts);
+    }
+    const siblingXcMs = performance.now() - tSiblingXcStart;
+
+    const totalSweepMs = performance.now() - tSweepStart;
+
+    expect(coldPfdMs).toBeLessThan(500);
+    expect(siblingPfdMs).toBeLessThan(50);
+    expect(siblingHcritMs).toBeLessThan(50);
+    expect(siblingXcMs).toBeLessThan(50);
+    expect(totalSweepMs).toBeLessThan(2000);
   });
 });
