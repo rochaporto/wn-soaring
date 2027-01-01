@@ -19,6 +19,46 @@ import './chrome.css';
 
 export interface LayerRailProps {
   readonly className?: string;
+  readonly collapsed?: boolean;
+  readonly onToggleCollapse?: () => void;
+  readonly disableCollapseControls?: boolean;
+}
+
+export interface LayerRailExpandPillProps {
+  readonly onExpand: () => void;
+  readonly disabled?: boolean;
+  readonly ariaLabel?: string;
+  readonly className?: string;
+}
+
+export function LayerRailExpandPill({
+  onExpand,
+  disabled = false,
+  ariaLabel = 'Expand layers panel',
+  className,
+}: LayerRailExpandPillProps) {
+  return (
+    <button
+      type="button"
+      className={`wf2-rail-expand-pill${className ? ` ${className}` : ''}`}
+      data-testid="layer-rail-expand-btn"
+      aria-label={ariaLabel}
+      aria-expanded={false}
+      disabled={disabled}
+      tabIndex={disabled ? -1 : undefined}
+      title={disabled ? undefined : ariaLabel}
+      onClick={() => {
+        if (!disabled) {
+          onExpand();
+        }
+      }}
+    >
+      <span className="wf2-rail-expand-pill__icon" aria-hidden="true">
+        ›
+      </span>
+      <span className="wf2-rail-expand-pill__label">Layers</span>
+    </button>
+  );
 }
 
 const ENSEMBLE_STATS: readonly {
@@ -47,7 +87,12 @@ function isPinSelected(
   return Math.abs(selectedPoint.lat - pin.lat) < 0.005 && Math.abs(selectedPoint.lng - pin.lng) < 0.005;
 }
 
-export function LayerRail({ className }: LayerRailProps) {
+export function LayerRail({
+  className,
+  collapsed = false,
+  onToggleCollapse,
+  disableCollapseControls = false,
+}: LayerRailProps) {
   const { state, actions } = useForecastStore();
 
   const isHighSpread = selectIsHighSpread(state);
@@ -91,9 +136,31 @@ export function LayerRail({ className }: LayerRailProps) {
     <aside
       className={`wn-layer-rail${className ? ` ${className}` : ''}`}
       aria-label="Soaring layers and uncertainty"
+      data-collapsed={collapsed ? 'true' : undefined}
     >
-      <div>
-        <h2 className="wn-rail-section-title">Soaring layers (v1)</h2>
+      <div className="wn-rail-body">
+        <div className="wn-rail-hdr">
+          <h2 className="wn-rail-section-title">Soaring layers (v1)</h2>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              className="wn-rail-collapse-btn"
+              data-testid="layer-rail-collapse-btn"
+              aria-label="Collapse layers panel"
+              aria-expanded={!collapsed}
+              disabled={disableCollapseControls}
+              tabIndex={disableCollapseControls ? -1 : undefined}
+              title={disableCollapseControls ? undefined : 'Collapse layers panel'}
+              onClick={() => {
+                if (!disableCollapseControls) {
+                  onToggleCollapse();
+                }
+              }}
+            >
+              <span aria-hidden="true">‹</span>
+            </button>
+          )}
+        </div>
         <div className="wn-layer-stack" role="group" aria-label="Primary soaring layers">
           {SOARING_LAYERS.map((layerId) => {
             const spec = LAYER_QUANTIZATION[layerId];
