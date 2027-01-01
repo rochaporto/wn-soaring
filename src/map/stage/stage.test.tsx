@@ -241,6 +241,38 @@ function StoreHarness({
   return null;
 }
 
+function installFakeResizeObserver() {
+  const observers: Array<{
+    callback: ResizeObserverCallback;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+  class FakeResizeObserver {
+    readonly callback: ResizeObserverCallback;
+    readonly observe = vi.fn();
+    readonly unobserve = vi.fn();
+    readonly disconnect = vi.fn();
+    constructor(cb: ResizeObserverCallback) {
+      this.callback = cb;
+      observers.push({ callback: cb, disconnect: this.disconnect });
+    }
+  }
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+  return {
+    observers,
+    triggerResize(width: number, height: number) {
+      const entry = {
+        contentRect: { width, height } as DOMRectReadOnly,
+      } as ResizeObserverEntry;
+      act(() => {
+        for (const obs of observers) {
+          obs.callback([entry], {} as ResizeObserver);
+        }
+      });
+    },
+  };
+}
+
 function renderStage(options?: {
   client?: ForecastDataClient;
   basemapProvider?: BasemapProvider;
@@ -1180,32 +1212,7 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
   });
 
   it('uses Stage 1 cached blits with anchored center while isResizing={true} and settles crisp Stage 2 within <= 100 ms', async () => {
-    const observers: Array<{
-      callback: ResizeObserverCallback;
-      disconnect: ReturnType<typeof vi.fn>;
-    }> = [];
-    class FakeResizeObserver {
-      readonly callback: ResizeObserverCallback;
-      readonly observe = vi.fn();
-      readonly unobserve = vi.fn();
-      readonly disconnect = vi.fn();
-      constructor(cb: ResizeObserverCallback) {
-        this.callback = cb;
-        observers.push({ callback: cb, disconnect: this.disconnect });
-      }
-    }
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-
-    const triggerResize = (width: number, height: number) => {
-      const entry = {
-        contentRect: { width, height } as DOMRectReadOnly,
-      } as ResizeObserverEntry;
-      act(() => {
-        for (const obs of observers) {
-          obs.callback([entry], {} as ResizeObserver);
-        }
-      });
-    };
+    const { triggerResize } = installFakeResizeObserver();
 
     const { getStore, fakeBase, rerenderStage } = renderStage({
       width: 960,
@@ -1276,32 +1283,7 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
   });
 
   it('cancels pending resize settle timers cleanly on renewed drag and component unmount, and settles discrete resizes', async () => {
-    const observers: Array<{
-      callback: ResizeObserverCallback;
-      disconnect: ReturnType<typeof vi.fn>;
-    }> = [];
-    class FakeResizeObserver {
-      readonly callback: ResizeObserverCallback;
-      readonly observe = vi.fn();
-      readonly unobserve = vi.fn();
-      readonly disconnect = vi.fn();
-      constructor(cb: ResizeObserverCallback) {
-        this.callback = cb;
-        observers.push({ callback: cb, disconnect: this.disconnect });
-      }
-    }
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-
-    const triggerResize = (width: number, height: number) => {
-      const entry = {
-        contentRect: { width, height } as DOMRectReadOnly,
-      } as ResizeObserverEntry;
-      act(() => {
-        for (const obs of observers) {
-          obs.callback([entry], {} as ResizeObserver);
-        }
-      });
-    };
+    const { observers, triggerResize } = installFakeResizeObserver();
 
     const { getStore, rerenderStage, unmount } = renderStage({
       width: 960,
