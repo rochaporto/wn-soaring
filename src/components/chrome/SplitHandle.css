@@ -1,0 +1,177 @@
+/* WF-4 Accessible SplitHandle Primitive
+ *
+ * Zero layout-flow geometry (12px hit strip centered over a 1px pane seam via
+ * symmetric -6px margins), subtle 3-dot resting micro-grip (0.45 opacity),
+ * 4px active accent indicator on hover/focus/drag, and clean mobile hide at
+ * <= 720px. Consumes --wf4-splitter-* tokens with safe theme fallbacks.
+ */
+
+.wf4-split-handle {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: var(--z-splitter, 23);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  outline: none;
+}
+
+.wf4-split-handle--vertical {
+  width: 12px;
+  margin-left: -6px;
+  margin-right: -6px;
+  height: 100%;
+  align-self: stretch;
+  cursor: col-resize;
+}
+
+.wf4-split-handle--horizontal {
+  height: 12px;
+  margin-top: -6px;
+  margin-bottom: -6px;
+  width: 100%;
+  align-self: stretch;
+  cursor: row-resize;
+}
+
+.wf4-split-handle[data-disabled='true'] {
+  cursor: default;
+  pointer-events: none;
+  opacity: 0.4;
+}
+
+/* Resting 1px border line centered inside the 12px hit strip */
+.wf4-split-handle__line {
+  position: absolute;
+  background: var(--wf4-splitter-line, var(--border-default, var(--border, #cbd5e1)));
+  transition: opacity var(--transition-fast, 120ms ease);
+  pointer-events: none;
+}
+
+.wf4-split-handle--vertical .wf4-split-handle__line {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.wf4-split-handle--horizontal .wf4-split-handle__line {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+/* 4px accent indicator bar revealed on hover, focus-visible, and active drag */
+.wf4-split-handle__bar {
+  position: absolute;
+  background: var(--wf4-splitter-active, var(--accent-primary, var(--accent, #1d4ed8)));
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity var(--transition-fast, 120ms ease), background var(--transition-fast, 120ms ease);
+  pointer-events: none;
+}
+
+.wf4-split-handle--vertical .wf4-split-handle__bar {
+  top: 0;
+  bottom: 0;
+  width: 4px;
+}
+
+.wf4-split-handle--horizontal .wf4-split-handle__bar {
+  left: 0;
+  right: 0;
+  height: 4px;
+}
+
+/* Centered 3-dot micro-grip (0.45 opacity at rest) */
+.wf4-split-handle__grip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--surface-card, #ffffff);
+  border: 1px solid var(--wf4-splitter-line, var(--border-default, var(--border, #cbd5e1)));
+  opacity: 0.45;
+  transition:
+    opacity var(--transition-fast, 120ms ease),
+    background var(--transition-fast, 120ms ease),
+    border-color var(--transition-fast, 120ms ease);
+  pointer-events: none;
+}
+
+.wf4-split-handle--vertical .wf4-split-handle__grip {
+  flex-direction: column;
+  width: 8px;
+  height: 28px;
+  padding: 4px 2px;
+}
+
+.wf4-split-handle--horizontal .wf4-split-handle__grip {
+  flex-direction: row;
+  height: 8px;
+  width: 28px;
+  padding: 2px 4px;
+}
+
+.wf4-split-handle__dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--wf4-splitter-grip, var(--fg-muted, var(--text-muted, #475569)));
+  transition: background var(--transition-fast, 120ms ease);
+}
+
+/* Hover, keyboard focus-visible, and active drag states (enabled handles only) */
+.wf4-split-handle:not([data-disabled='true']):hover .wf4-split-handle__bar,
+.wf4-split-handle:not([data-disabled='true']):focus-visible .wf4-split-handle__bar,
+.wf4-split-handle:not([data-disabled='true'])[data-dragging='true'] .wf4-split-handle__bar {
+  opacity: 1;
+}
+
+.wf4-split-handle:not([data-disabled='true']):hover .wf4-split-handle__grip,
+.wf4-split-handle:not([data-disabled='true']):focus-visible .wf4-split-handle__grip,
+.wf4-split-handle:not([data-disabled='true'])[data-dragging='true'] .wf4-split-handle__grip {
+  opacity: 1;
+  background: var(--wf4-splitter-active, var(--accent-primary, var(--accent, #1d4ed8)));
+  border-color: var(--wf4-splitter-active, var(--accent-primary, var(--accent, #1d4ed8)));
+}
+
+.wf4-split-handle:not([data-disabled='true']):hover .wf4-split-handle__dot,
+.wf4-split-handle:not([data-disabled='true']):focus-visible .wf4-split-handle__dot,
+.wf4-split-handle:not([data-disabled='true'])[data-dragging='true'] .wf4-split-handle__dot {
+  background: var(--accent-fg, #ffffff);
+}
+
+/* Focus ring scoped cleanly to the centered grip pill (supports color or box-shadow token) */
+.wf4-split-handle:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.wf4-split-handle:not([data-disabled='true']):focus-visible .wf4-split-handle__grip {
+  outline: 2px solid var(--wf4-splitter-focus-ring, var(--focus-ring-color, var(--accent-primary, var(--accent, #1d4ed8))));
+  outline-offset: 2px;
+  box-shadow: var(--wf4-splitter-focus-ring, 0 0 0 2px var(--focus-ring-offset, var(--surface-card, #ffffff)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf4-split-handle__line,
+  .wf4-split-handle__bar,
+  .wf4-split-handle__grip,
+  .wf4-split-handle__dot {
+    transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .wf4-split-handle {
+    display: none;
+  }
+}
