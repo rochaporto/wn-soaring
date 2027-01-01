@@ -41,6 +41,7 @@
   --z-attribution: 17;
   --z-map-controls: 18;
   --z-rail: 20;
+  --z-splitter: 21;
   --z-inspector: 22;
   --z-popover: 24;
   --z-banner: 25;
@@ -119,6 +120,12 @@
   --focus-ring-offset: #ffffff;
   --focus-ring-color: #1d4ed8;
   --focus-ring: 0 0 0 2px var(--focus-ring-offset), 0 0 0 4px var(--focus-ring-color);
+
+  /* WF-4 Pane Splitter Tokens (WCAG SC 1.4.11 >= 3:1 non-text; >= 4.5:1 focus contrast) */
+  --wf4-splitter-line: #64748b;
+  --wf4-splitter-grip: #475569;
+  --wf4-splitter-active: #1d4ed8;
+  --wf4-splitter-focus-ring: #1d4ed8;
 }
 
 [data-theme="dark"] {
@@ -178,6 +185,12 @@
   --focus-ring-offset: #0b1120;
   --focus-ring-color: #60a5fa;
   --focus-ring: 0 0 0 2px var(--focus-ring-offset), 0 0 0 4px var(--focus-ring-color);
+
+  /* WF-4 Pane Splitter Tokens (WCAG SC 1.4.11 >= 3:1 non-text; >= 4.5:1 focus contrast) */
+  --wf4-splitter-line: #74849c;
+  --wf4-splitter-grip: #94a3b8;
+  --wf4-splitter-active: #60a5fa;
+  --wf4-splitter-focus-ring: #60a5fa;
 }
 
 /* Base Reset */
@@ -236,6 +249,46 @@ textarea:focus-visible,
   outline: 2px solid transparent;
   outline-offset: 2px;
   box-shadow: var(--focus-ring);
+}
+
+/* WF-4 Workspace Collapsed-Rail, Drag-Lock & Map Pane Layout Guarantees */
+.wf2-workspace[data-rail-collapsed="true"] {
+  --rail-width: 0px;
+}
+
+.wf2-workspace[data-rail-collapsed="true"] .wn-layer-rail {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border-right: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wf2-workspace[data-resizing="col"],
+.wf2-workspace[data-resizing="col"] *,
+.wf2-workspace[data-resizing="row"],
+.wf2-workspace[data-resizing="row"] * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wf2-workspace[data-resizing="col"],
+.wf2-workspace[data-resizing="col"] * {
+  cursor: col-resize;
+}
+
+.wf2-workspace[data-resizing="row"],
+.wf2-workspace[data-resizing="row"] * {
+  cursor: row-resize;
+}
+
+.wf2-map-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
 }
 
 /* 1280x800 Compact-Height Desktop Adjustment */

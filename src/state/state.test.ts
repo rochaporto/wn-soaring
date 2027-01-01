@@ -26,18 +26,40 @@ import {
 } from '../domain/geo';
 import { encodeLayerValue } from '../domain/layers';
 import { SAMPLE_ATTRIBUTION, SAMPLE_DISCLAIMER } from '../domain/units';
+import { contrastRatio, hexToRgb } from '../styles/palettes';
 import {
   ForecastStoreProvider,
   selectActiveModel,
   selectEffectiveBasemapBackend,
+  selectEffectivePaneLayout,
   selectForecastDate,
   selectIsHighSpread,
   selectIsScrubberDisabled,
+  selectUrlState,
   useForecastActions,
   useForecastSelector,
   useForecastState,
   useForecastStore,
 } from './forecastStore';
+import {
+  BOTTOM_DOCK_MAX_RATIO,
+  BOTTOM_DOCK_MIN_PX,
+  BOTTOM_DOCK_PERSIST_MAX_PX,
+  computeEffectivePaneLayout,
+  getDefaultBottomDockHeight,
+  getDefaultRailWidth,
+  getDefaultSideDockWidth,
+  MAP_MIN_HEIGHT_PX,
+  MAP_MIN_WIDTH_PX,
+  MOBILE_BREAKPOINT_PX,
+  NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX,
+  RAIL_EXPAND_PILL_BOX,
+  RAIL_MAX_PX,
+  RAIL_MIN_PX,
+  SIDE_DOCK_MAX_RATIO,
+  SIDE_DOCK_MIN_PX,
+  SIDE_DOCK_PERSIST_MAX_PX,
+} from './paneLayout';
 import {
   clampOverlayOpacity,
   createPreferencesStorage,
@@ -46,8 +68,10 @@ import {
   DEFAULT_PREFERENCES,
   OVERLAY_OPACITY_MAX,
   OVERLAY_OPACITY_MIN,
+  sanitizePreferences,
   STORAGE_KEY,
   type StorageLike,
+  type StoredPreferences,
 } from './storage';
 import {
   DEFAULT_URL_POINT,
@@ -1161,5 +1185,387 @@ describe('ForecastStoreProvider (DI store, orthogonal states, perf marks, zero s
     });
     expect(result.current.state.layerGrid).toBeNull();
     expect(result.current.state.domainPeaks).toBeNull();
+  });
+
+  it('persists pane layout actions, clears only targeted pane on resetPaneSize, hydrates on mount, and keeps shareUrl hardware-independent (OD-4, AC-5)', async () => {
+    const backing = createMemoryStorageLike();
+    const storage = createPreferencesStorage(backing);
+    const client = createFakeClient();
+
+    const { result } = renderHook(() => useForecastStore(), {
+      wrapper: makeWrapper({ client, initialSearch: '?dock=side&view=skewt', storage }),
+    });
+
+    await waitFor(() => expect(result.current.state.manifest).not.toBeNull());
+    expect(result.current.state.railWidthPx).toBeUndefined();
+    expect(result.current.state.sideDockWidthPx).toBeUndefined();
+    expect(result.current.state.bottomDockHeightPx).toBeUndefined();
+    expect(result.current.state.railCollapsed).toBe(false);
+
+    act(() => {
+      result.current.actions.setRailWidthPx(300.4);
+      result.current.actions.setSideDockWidthPx(820);
+      result.current.actions.setBottomDockHeightPx(410);
+      result.current.actions.setRailCollapsed(true);
+    });
+    expect([
+      result.current.state.railWidthPx,
+      result.current.state.sideDockWidthPx,
+      result.current.state.bottomDockHeightPx,
+      result.current.state.railCollapsed,
+    ]).toEqual([300, 820, 410, true]);
+
+    // Invalid setter inputs must be ignored without overwriting valid persisted values.
+    act(() => {
+      result.current.actions.setRailWidthPx(Number.NaN);
+      result.current.actions.setRailWidthPx(RAIL_MIN_PX - 1);
+      result.current.actions.setRailWidthPx(RAIL_MAX_PX + 1);
+      result.current.actions.setSideDockWidthPx(Number.POSITIVE_INFINITY);
+      result.current.actions.setSideDockWidthPx(SIDE_DOCK_MIN_PX - 1);
+      result.current.actions.setSideDockWidthPx(SIDE_DOCK_PERSIST_MAX_PX + 1);
+      result.current.actions.setBottomDockHeightPx(-10);
+      result.current.actions.setBottomDockHeightPx(BOTTOM_DOCK_PERSIST_MAX_PX + 1);
+    });
+    expect(createPreferencesStorage(backing).read()).toMatchObject({
+      railWidthPx: 300,
+      sideDockWidthPx: 820,
+      bottomDockHeightPx: 410,
+      railCollapsed: true,
+    });
+
+    // Fresh mount hydrates persisted pane preferences from storage.
+    const { result: rehydrated } = renderHook(() => useForecastStore(), {
+      wrapper: makeWrapper({ client, initialSearch: '', storage: createPreferencesStorage(backing) }),
+    });
+    expect(rehydrated.current.state).toMatchObject({
+      railWidthPx: 300,
+      sideDockWidthPx: 820,
+      bottomDockHeightPx: 410,
+      railCollapsed: true,
+    });
+
+    // OD-4 / AC-5: Share URLs must omit all pane pixel fields and railCollapsed.
+    for (const encoded of [
+      serializeUrlState(selectUrlState(result.current.state)),
+      result.current.actions.shareUrl('https://soaring.example/app'),
+    ]) {
+      for (const forbidden of ['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed']) {
+        expect(encoded).not.toContain(forbidden);
+      }
+      expect(encoded).toContain('dock=side');
+      expect(encoded).toContain('view=skewt');
+    }
+    expect(
+      parseUrlStateDetailed('?dock=side&railWidthPx=300&sideDockWidthPx=820&bottomDockHeightPx=410&railCollapsed=true')
+        .rejectedKeys,
+    ).toEqual(expect.arrayContaining(['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed']));
+
+    // selectEffectivePaneLayout clamps non-destructively without mutating persisted store state.
+    act(() => result.current.actions.setRailCollapsed(false));
+    const narrow = selectEffectivePaneLayout(result.current.state, {
+      viewportWidth: 800,
+      viewportHeight: 800,
+      workspaceWidth: 800,
+      workspaceHeight: 752,
+    });
+    expect(narrow).toMatchObject({ railAutoCollapsed: true, effectiveRailCollapsed: true, mapWidthPx: 400 });
+    expect(result.current.state).toMatchObject({ railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: false });
+
+    // resetPaneSize clears ONLY the requested pane in state and storage.
+    act(() => result.current.actions.resetPaneSize('sideDock'));
+    expect(result.current.state.sideDockWidthPx).toBeUndefined();
+    expect(createPreferencesStorage(backing).read()).toMatchObject({ railWidthPx: 300, bottomDockHeightPx: 410 });
+    expect(createPreferencesStorage(backing).read().sideDockWidthPx).toBeUndefined();
+
+    act(() => result.current.actions.resetPaneSize('rail'));
+    expect(result.current.state.railWidthPx).toBeUndefined();
+    expect(createPreferencesStorage(backing).read().bottomDockHeightPx).toBe(410);
+
+    act(() => result.current.actions.resetPaneSize('bottomDock'));
+    expect(result.current.state.bottomDockHeightPx).toBeUndefined();
+    expect(createPreferencesStorage(backing).read().bottomDockHeightPx).toBeUndefined();
+  });
+});
+
+describe('paneLayout (WF-4 clamping contract, breakpoint defaults, live bounds)', () => {
+  it('exposes exact WF-4 constants and desktop breakpoint defaults matching live src/styles/tokens.css', () => {
+    expect({
+      MOBILE_BREAKPOINT_PX,
+      RAIL_MIN_PX,
+      RAIL_MAX_PX,
+      MAP_MIN_WIDTH_PX,
+      MAP_MIN_HEIGHT_PX,
+      SIDE_DOCK_MIN_PX,
+      SIDE_DOCK_MAX_RATIO,
+      BOTTOM_DOCK_MIN_PX,
+      BOTTOM_DOCK_MAX_RATIO,
+      NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX,
+      RAIL_EXPAND_PILL_BOX,
+    }).toEqual({
+      MOBILE_BREAKPOINT_PX: 720,
+      RAIL_MIN_PX: 180,
+      RAIL_MAX_PX: 340,
+      MAP_MIN_WIDTH_PX: 400,
+      MAP_MIN_HEIGHT_PX: 260,
+      SIDE_DOCK_MIN_PX: 320,
+      SIDE_DOCK_MAX_RATIO: 0.65,
+      BOTTOM_DOCK_MIN_PX: 220,
+      BOTTOM_DOCK_MAX_RATIO: 0.6,
+      NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX: 900,
+      RAIL_EXPAND_PILL_BOX: { left: 12, top: 12, width: 108, height: 32, gapBelowPx: 10 },
+    });
+
+    const cases: ReadonlyArray<readonly [number, number | undefined, number, number, number]> = [
+      [1024, 900, 206, 340, 280],
+      [1024, 700, 206, 340, 280],
+      [1025, 800, 244, 392, 300],
+      [1280, 820, 244, 392, 300],
+      [1280, 821, 244, 392, 320],
+      [1599, undefined, 244, 392, 320],
+      [1600, 800, 264, 440, 360],
+      [2560, 1440, 264, 440, 360],
+      [Number.NaN, undefined, 244, 392, 320],
+    ];
+    for (const [vw, vh, rail, side, bottom] of cases) {
+      expect(getDefaultRailWidth(vw)).toBe(rail);
+      expect(getDefaultSideDockWidth(vw)).toBe(side);
+      expect(getDefaultBottomDockHeight(vw, vh)).toBe(bottom);
+    }
+  });
+
+  it('enforces non-destructive clamping and deterministic shrink priority across 2560 -> 1280 -> 960 -> 800 -> 721 -> 2560', () => {
+    const saved = { railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: false };
+    const sweep: ReadonlyArray<{
+      readonly w: number;
+      readonly h: number;
+      readonly expected: Record<string, unknown>;
+    }> = [
+      {
+        w: 2560, h: 1440,
+        expected: {
+          isMobile: false, effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 300, sideDockWidthPx: 820, mapWidthPx: 1440, isClamped: false,
+          railBounds: { min: 180, max: 340 }, sideDockBounds: { min: 320, max: Math.floor(2560 * 0.65) },
+        },
+      },
+      {
+        w: 1280, h: 800,
+        expected: {
+          effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 300, sideDockWidthPx: 580, mapWidthPx: 400, isClamped: true,
+          railBounds: { min: 180, max: 300 }, sideDockBounds: { min: 320, max: 580 },
+        },
+      },
+      {
+        w: 960, h: 800,
+        expected: {
+          effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 240, sideDockWidthPx: 320, mapWidthPx: 400, isClamped: true,
+          railBounds: { min: 180, max: 240 }, sideDockBounds: { min: 320, max: 320 },
+        },
+      },
+      {
+        w: 800, h: 800,
+        expected: {
+          effectiveRailCollapsed: true, railAutoCollapsed: true,
+          railWidthPx: 0, sideDockWidthPx: 400, mapWidthPx: 400, isClamped: true,
+          sideDockBounds: { min: 320, max: 400 },
+        },
+      },
+      {
+        w: 721, h: 800,
+        expected: {
+          isMobile: false, effectiveRailCollapsed: true, railAutoCollapsed: true,
+          railWidthPx: 0, sideDockWidthPx: 321, mapWidthPx: 400, isClamped: true,
+          sideDockBounds: { min: 320, max: 321 },
+        },
+      },
+      {
+        w: 2560, h: 1440,
+        expected: {
+          effectiveRailCollapsed: false, railAutoCollapsed: false,
+          railWidthPx: 300, sideDockWidthPx: 820, mapWidthPx: 1440, isClamped: false,
+        },
+      },
+    ];
+
+    for (const step of sweep) {
+      const layout = computeEffectivePaneLayout({
+        viewportWidth: step.w,
+        viewportHeight: step.h,
+        workspaceWidth: step.w,
+        workspaceHeight: step.h - 48,
+        inspectorOpen: true,
+        inspectorDock: 'side',
+        ...saved,
+      });
+      expect(layout.mapWidthPx).toBeGreaterThanOrEqual(MAP_MIN_WIDTH_PX);
+      expect(layout).toMatchObject(step.expected);
+    }
+    expect(saved).toEqual({ railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: false });
+  });
+
+  it('verifies 899/900 auto-collapse, 65% cap, user-collapsed rail, closed inspector, bottom dock, and mobile bypass', () => {
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 900, workspaceWidth: 900, workspaceHeight: 750,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 300, sideDockWidthPx: 500,
+      }),
+    ).toMatchObject({ railAutoCollapsed: false, effectiveRailCollapsed: false, railWidthPx: 180, sideDockWidthPx: 320, mapWidthPx: 400 });
+
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 899, workspaceWidth: 899, workspaceHeight: 750,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 300, sideDockWidthPx: 500,
+      }),
+    ).toMatchObject({ railAutoCollapsed: true, effectiveRailCollapsed: true, railWidthPx: 0, sideDockWidthPx: 499, mapWidthPx: 400 });
+
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 800, workspaceWidth: 800, workspaceHeight: 750,
+        inspectorOpen: true, inspectorDock: 'side', sideDockWidthPx: 360, railCollapsed: true,
+      }),
+    ).toMatchObject({ effectiveRailCollapsed: true, railAutoCollapsed: false, sideDockWidthPx: 360, mapWidthPx: 440, isClamped: false });
+
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 2560, workspaceWidth: 2560, workspaceHeight: 1388,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 264, sideDockWidthPx: 2200,
+      }),
+    ).toMatchObject({ sideDockWidthPx: Math.floor(2560 * 0.65), sideDockBounds: { min: 320, max: Math.floor(2560 * 0.65) }, isClamped: true });
+
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 721, workspaceWidth: 721, workspaceHeight: 750,
+        inspectorOpen: false, inspectorDock: 'side', railWidthPx: 340,
+      }),
+    ).toMatchObject({ railAutoCollapsed: false, effectiveRailCollapsed: false, railWidthPx: 321, mapWidthPx: 400, railBounds: { min: 180, max: 321 } });
+
+    // Bottom dock: no rail auto-collapse at 721px, 60% ratio cap, and map floor priority below 480px.
+    const maxB752 = Math.floor(752 * 0.6);
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 721, viewportHeight: 800, workspaceWidth: 721, workspaceHeight: 752,
+        inspectorOpen: true, inspectorDock: 'bottom', railWidthPx: 260, bottomDockHeightPx: 600,
+      }),
+    ).toMatchObject({
+      isMobile: false, railAutoCollapsed: false, effectiveRailCollapsed: false,
+      railWidthPx: 260, mapWidthPx: 461, bottomDockBounds: { min: 220, max: maxB752 },
+      bottomDockHeightPx: maxB752, mapHeightPx: 752 - maxB752, isClamped: true,
+    });
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 480,
+        inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 300,
+      }),
+    ).toMatchObject({ bottomDockBounds: { min: 220, max: 220 }, bottomDockHeightPx: 220, mapHeightPx: 260 });
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 420,
+        inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 300,
+      }),
+    ).toMatchObject({ bottomDockBounds: { min: 160, max: 160 }, bottomDockHeightPx: 160, mapHeightPx: 260, isClamped: true });
+
+    // Mobile <= 720px bypasses desktop clamps for stacked touch scroll.
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 720, workspaceWidth: 720, workspaceHeight: 844,
+        inspectorOpen: true, inspectorDock: 'side', railWidthPx: 300, sideDockWidthPx: 820, railCollapsed: true,
+      }),
+    ).toMatchObject({ isMobile: true, effectiveRailCollapsed: false, railAutoCollapsed: false, isClamped: false });
+  });
+});
+
+describe('WF-4 storage sanitization (StoredPreferences sanity bounds & corruption safety)', () => {
+  it('accepts exact integer sanity bounds, discards invalid values/types, and works under blocked storage', () => {
+    const validMin: StoredPreferences = sanitizePreferences({
+      ...DEFAULT_PREFERENCES, railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 220, railCollapsed: false,
+    });
+    const validMax: StoredPreferences = sanitizePreferences({
+      ...DEFAULT_PREFERENCES, railWidthPx: 340, sideDockWidthPx: 4096, bottomDockHeightPx: 2400, railCollapsed: true,
+    });
+    expect(validMin).toMatchObject({ railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 220, railCollapsed: false });
+    expect(validMax).toMatchObject({ railWidthPx: 340, sideDockWidthPx: 4096, bottomDockHeightPx: 2400, railCollapsed: true });
+
+    const invalidCases: ReadonlyArray<Record<string, unknown>> = [
+      { railWidthPx: 179, sideDockWidthPx: 319, bottomDockHeightPx: 219, railCollapsed: 'true' },
+      { railWidthPx: 341, sideDockWidthPx: 4097, bottomDockHeightPx: 2401, railCollapsed: 1 },
+      { railWidthPx: 240.5, sideDockWidthPx: 400.1, bottomDockHeightPx: 300.9, railCollapsed: 0 },
+      { railWidthPx: Number.NaN, sideDockWidthPx: Number.POSITIVE_INFINITY, bottomDockHeightPx: Number.NEGATIVE_INFINITY, railCollapsed: null },
+      { railWidthPx: 0, sideDockWidthPx: -50, bottomDockHeightPx: -1, railCollapsed: {} },
+      { railWidthPx: '300', sideDockWidthPx: true, bottomDockHeightPx: [], railCollapsed: undefined },
+    ];
+    for (const raw of invalidCases) {
+      const sanitized = sanitizePreferences({ ...DEFAULT_PREFERENCES, ...raw });
+      for (const k of ['railWidthPx', 'sideDockWidthPx', 'bottomDockHeightPx', 'railCollapsed'] as const) {
+        expect(sanitized[k]).toBeUndefined();
+        expect(k in sanitized).toBe(false);
+      }
+    }
+
+    const throwingPayload = Object.defineProperty({}, 'railWidthPx', {
+      enumerable: true,
+      get() { throw new Error('corrupted accessor'); },
+    });
+    expect(() => sanitizePreferences(throwingPayload)).not.toThrow();
+    expect(sanitizePreferences(throwingPayload)).toEqual(DEFAULT_PREFERENCES);
+    expect(sanitizePreferences(null)).toEqual(DEFAULT_PREFERENCES);
+
+    // Blocked storage keeps in-memory pane overrides and single-pane reset functional.
+    const blocked: StorageLike = {
+      getItem() { throw new DOMException('Blocked', 'SecurityError'); },
+      setItem() { throw new DOMException('Blocked', 'SecurityError'); },
+    };
+    const storage = createPreferencesStorage(blocked);
+    expect(storage.read()).toEqual(DEFAULT_PREFERENCES);
+    storage.update({ railWidthPx: 280, sideDockWidthPx: 900, bottomDockHeightPx: 420, railCollapsed: true });
+    expect(storage.read()).toMatchObject({ railWidthPx: 280, sideDockWidthPx: 900, bottomDockHeightPx: 420, railCollapsed: true });
+    storage.update({ railWidthPx: undefined });
+    expect(storage.read().railWidthPx).toBeUndefined();
+    expect(storage.read()).toMatchObject({ sideDockWidthPx: 900, bottomDockHeightPx: 420, railCollapsed: true });
+  });
+});
+
+describe('WF-4 CSS tokens & workspace layout guarantees (tokens.css)', () => {
+  const proc = (globalThis as { process?: { cwd(): string; getBuiltinModule(id: string): unknown } }).process;
+  const fsMod = proc?.getBuiltinModule('node:fs') as { readFileSync(p: string, e: 'utf8'): string };
+  const pathMod = proc?.getBuiltinModule('node:path') as { resolve(...s: string[]): string };
+  const tokensCssRaw = fsMod.readFileSync(pathMod.resolve(proc!.cwd(), 'src/styles/tokens.css'), 'utf8');
+
+  function extractBlockVars(css: string, selectorRe: RegExp): Record<string, string> {
+    const match = css.match(selectorRe);
+    if (!match?.[1]) throw new Error(`Missing CSS block matching ${selectorRe.source}`);
+    return Object.fromEntries(Array.from(match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi), (m) => [m[1]!, m[2]!.trim()]));
+  }
+
+  it('defines WCAG-compliant Light/Dark --wf4-splitter-* tokens and .wf2-workspace/.wf2-map-pane rules', () => {
+    const rootVars = extractBlockVars(tokensCssRaw, /:root\s*\{([^}]+)\}/);
+    const lightVars = extractBlockVars(tokensCssRaw, /:root,\s*\n?\[data-theme="light"\]\s*\{([^}]+)\}/);
+    const darkVars = extractBlockVars(tokensCssRaw, /\[data-theme="dark"\]\s*\{([^}]+)\}/);
+
+    expect(Number(rootVars['--z-splitter'])).toBeGreaterThan(Number(rootVars['--z-rail']));
+    expect(Number(rootVars['--z-splitter'])).toBeLessThan(Number(rootVars['--z-inspector']));
+    expect(Number(rootVars['--z-splitter'])).toBeLessThan(Number(rootVars['--z-popover']));
+
+    const backdrops = ['--surface-card', '--bg-canvas', '--surface-subtle', '--bg-map', '--surface-hover'] as const;
+    for (const [themeName, vars] of [['light', lightVars], ['dark', darkVars]] as const) {
+      for (const token of ['--wf4-splitter-line', '--wf4-splitter-grip', '--wf4-splitter-active'] as const) {
+        for (const bg of backdrops) {
+          const ratio = contrastRatio(hexToRgb(vars[token]!), hexToRgb(vars[bg]!));
+          expect(ratio, `${themeName} ${token} on ${bg}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+      for (const bg of backdrops) {
+        const ratio = contrastRatio(hexToRgb(vars['--wf4-splitter-focus-ring']!), hexToRgb(vars[bg]!));
+        expect(ratio, `${themeName} --wf4-splitter-focus-ring on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    expect(tokensCssRaw).toMatch(/box-sizing:\s*border-box;/);
+    expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-rail-collapsed="true"\]\s*\{[^}]*--rail-width:\s*0px;/);
+    expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-resizing="col"\][\s\S]*?user-select:\s*none;/);
+    expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-resizing="col"\][\s\S]*?cursor:\s*col-resize;/);
+    expect(tokensCssRaw).toMatch(/\.wf2-workspace\[data-resizing="row"\][\s\S]*?cursor:\s*row-resize;/);
+    expect(tokensCssRaw).toMatch(/\.wf2-map-pane\s*\{[^}]*position:\s*relative;[^}]*min-width:\s*0;[^}]*min-height:\s*0;/);
   });
 });

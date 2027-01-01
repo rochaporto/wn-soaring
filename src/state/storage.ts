@@ -1,5 +1,13 @@
 import type { BasemapBackend, BasemapLayoutConfig, BasemapStyle } from '../contracts/basemap';
 import type { GliderPolar, LocalPin, ThemeMode, UnitSystem } from '../contracts/forecast';
+import {
+  BOTTOM_DOCK_MIN_PX,
+  BOTTOM_DOCK_PERSIST_MAX_PX,
+  RAIL_MAX_PX,
+  RAIL_MIN_PX,
+  SIDE_DOCK_MIN_PX,
+  SIDE_DOCK_PERSIST_MAX_PX,
+} from './paneLayout';
 import { isValidLatLng } from './urlCodec';
 
 export const STORAGE_KEY = 'wf2_soaring_prefs_v1';
@@ -17,7 +25,13 @@ export interface PersistedPreferences {
   readonly theme: ThemeMode;
   readonly localPins: readonly LocalPin[];
   readonly basemapLayout: PersistedBasemapPrefs;
+  readonly railWidthPx?: number;
+  readonly sideDockWidthPx?: number;
+  readonly bottomDockHeightPx?: number;
+  readonly railCollapsed?: boolean;
 }
+
+export type StoredPreferences = PersistedPreferences;
 
 export interface NewLocalPinInput {
   readonly id?: string;
@@ -142,30 +156,61 @@ function sanitizePins(raw: unknown): readonly LocalPin[] {
   return pins;
 }
 
-export function sanitizePreferences(raw: unknown): PersistedPreferences {
-  if (!isPlainRecord(raw)) return DEFAULT_PREFERENCES;
-  const polar =
-    typeof raw.polar === 'string' && VALID_POLARS.has(raw.polar)
-      ? (raw.polar as GliderPolar)
-      : DEFAULT_PREFERENCES.polar;
-  const units =
-    typeof raw.units === 'string' && VALID_UNITS.has(raw.units)
-      ? (raw.units as UnitSystem)
-      : DEFAULT_PREFERENCES.units;
-  const theme =
-    typeof raw.theme === 'string' && VALID_THEMES.has(raw.theme)
-      ? (raw.theme as ThemeMode)
-      : DEFAULT_PREFERENCES.theme;
-  const localPins = sanitizePins(raw.localPins);
-  const basemapLayout = sanitizeBasemapPrefs(raw.basemapLayout);
+function sanitizePanePx(raw: unknown, min: number, max: number): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw)) {
+    return undefined;
+  }
+  if (raw < min || raw > max) {
+    return undefined;
+  }
+  return raw;
+}
 
-  return {
-    polar,
-    units,
-    theme,
-    localPins,
-    basemapLayout,
-  };
+export function sanitizePreferences(raw: unknown): PersistedPreferences {
+  try {
+    if (!isPlainRecord(raw)) return DEFAULT_PREFERENCES;
+    const polar =
+      typeof raw.polar === 'string' && VALID_POLARS.has(raw.polar)
+        ? (raw.polar as GliderPolar)
+        : DEFAULT_PREFERENCES.polar;
+    const units =
+      typeof raw.units === 'string' && VALID_UNITS.has(raw.units)
+        ? (raw.units as UnitSystem)
+        : DEFAULT_PREFERENCES.units;
+    const theme =
+      typeof raw.theme === 'string' && VALID_THEMES.has(raw.theme)
+        ? (raw.theme as ThemeMode)
+        : DEFAULT_PREFERENCES.theme;
+    const localPins = sanitizePins(raw.localPins);
+    const basemapLayout = sanitizeBasemapPrefs(raw.basemapLayout);
+
+    const railWidthPx = sanitizePanePx(raw.railWidthPx, RAIL_MIN_PX, RAIL_MAX_PX);
+    const sideDockWidthPx = sanitizePanePx(
+      raw.sideDockWidthPx,
+      SIDE_DOCK_MIN_PX,
+      SIDE_DOCK_PERSIST_MAX_PX,
+    );
+    const bottomDockHeightPx = sanitizePanePx(
+      raw.bottomDockHeightPx,
+      BOTTOM_DOCK_MIN_PX,
+      BOTTOM_DOCK_PERSIST_MAX_PX,
+    );
+    const railCollapsed = typeof raw.railCollapsed === 'boolean' ? raw.railCollapsed : undefined;
+
+    return {
+      polar,
+      units,
+      theme,
+      localPins,
+      basemapLayout,
+      ...(railWidthPx !== undefined ? { railWidthPx } : {}),
+      ...(sideDockWidthPx !== undefined ? { sideDockWidthPx } : {}),
+      ...(bottomDockHeightPx !== undefined ? { bottomDockHeightPx } : {}),
+      ...(railCollapsed !== undefined ? { railCollapsed } : {}),
+    };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
 }
 
 function resolveBrowserStorage(): StorageLike | null {
@@ -299,6 +344,18 @@ export function createPreferencesStorage(
     },
   ): PersistedPreferences {
     const current = initialized ? memoryState : read();
+    const hasOwn = Object.prototype.hasOwnProperty;
+    const nextRailWidthPx = hasOwn.call(patch, 'railWidthPx') ? patch.railWidthPx : current.railWidthPx;
+    const nextSideDockWidthPx = hasOwn.call(patch, 'sideDockWidthPx')
+      ? patch.sideDockWidthPx
+      : current.sideDockWidthPx;
+    const nextBottomDockHeightPx = hasOwn.call(patch, 'bottomDockHeightPx')
+      ? patch.bottomDockHeightPx
+      : current.bottomDockHeightPx;
+    const nextRailCollapsed = hasOwn.call(patch, 'railCollapsed')
+      ? patch.railCollapsed
+      : current.railCollapsed;
+
     const next: PersistedPreferences = {
       polar: patch.polar ?? current.polar,
       units: patch.units ?? current.units,
@@ -307,6 +364,10 @@ export function createPreferencesStorage(
       basemapLayout: patch.basemapLayout
         ? sanitizeBasemapPrefs({ ...current.basemapLayout, ...patch.basemapLayout })
         : current.basemapLayout,
+      ...(nextRailWidthPx !== undefined ? { railWidthPx: nextRailWidthPx } : {}),
+      ...(nextSideDockWidthPx !== undefined ? { sideDockWidthPx: nextSideDockWidthPx } : {}),
+      ...(nextBottomDockHeightPx !== undefined ? { bottomDockHeightPx: nextBottomDockHeightPx } : {}),
+      ...(nextRailCollapsed !== undefined ? { railCollapsed: nextRailCollapsed } : {}),
     };
     return write(next);
   }

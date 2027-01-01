@@ -15,6 +15,11 @@ import type {
 import type { InspectorDockMode, InspectorViewId } from '../contracts/inspector';
 import { formatForecastDate, modelForDay } from '../domain/geo';
 import { isHighHcritSpread, isHighPfdSpread, isHighSpread } from '../domain/layers';
+import {
+  computeEffectivePaneLayout,
+  type EffectivePaneLayout,
+  type PaneLayoutInput,
+} from './paneLayout';
 import type { PersistedBasemapPrefs } from './storage';
 import { DEFAULT_URL_POINT, type UrlPointTarget, type UrlState } from './urlCodec';
 
@@ -156,4 +161,17 @@ export function selectUrlState(state: UrlSelectorInput): UrlState {
     pt: state.selectedPoint ?? DEFAULT_URL_POINT,
     scenario: state.scenario,
   };
+}
+
+export function selectEffectivePaneLayout(
+  state: Pick<
+    PaneLayoutInput,
+    'inspectorOpen' | 'inspectorDock' | 'railWidthPx' | 'sideDockWidthPx' | 'bottomDockHeightPx' | 'railCollapsed'
+  >,
+  metrics: Pick<PaneLayoutInput, 'viewportWidth' | 'viewportHeight' | 'workspaceWidth' | 'workspaceHeight'>,
+): EffectivePaneLayout {
+  return computeEffectivePaneLayout({
+    ...metrics,
+    ...state,
+  });
 }

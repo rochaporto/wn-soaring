@@ -37,9 +37,19 @@ import {
 } from '../domain/geo';
 import { computeAglM, decodeLayerValue, isBelowCutoff } from '../domain/layers';
 import {
+  BOTTOM_DOCK_MIN_PX,
+  BOTTOM_DOCK_PERSIST_MAX_PX,
+  RAIL_MAX_PX,
+  RAIL_MIN_PX,
+  SIDE_DOCK_MIN_PX,
+  SIDE_DOCK_PERSIST_MAX_PX,
+  type PaneId,
+} from './paneLayout';
+import {
   selectActiveModel,
   selectActiveModelInfo,
   selectEffectiveBasemapBackend,
+  selectEffectivePaneLayout,
   selectForecastDate,
   selectIsHighSpread,
   selectIsScrubberDisabled,
@@ -68,6 +78,7 @@ export {
   selectActiveModel,
   selectActiveModelInfo,
   selectEffectiveBasemapBackend,
+  selectEffectivePaneLayout,
   selectForecastDate,
   selectIsHighSpread,
   selectIsScrubberDisabled,
@@ -101,6 +112,10 @@ export interface ForecastState {
   readonly inspectorOpen: boolean;
   readonly inspectorView: InspectorViewId;
   readonly inspectorDock: InspectorDockMode;
+  readonly railWidthPx: number | undefined;
+  readonly sideDockWidthPx: number | undefined;
+  readonly bottomDockHeightPx: number | undefined;
+  readonly railCollapsed: boolean;
   readonly zoom: number;
   readonly centerLat: number;
   readonly centerLng: number;
@@ -144,6 +159,11 @@ export interface ForecastStoreActions {
   toggleInspector(): void;
   setInspectorView(view: InspectorViewId): void;
   setInspectorDock(dock: InspectorDockMode): void;
+  setRailWidthPx(px: number): void;
+  setSideDockWidthPx(px: number): void;
+  setBottomDockHeightPx(px: number): void;
+  setRailCollapsed(collapsed: boolean): void;
+  resetPaneSize(pane: PaneId): void;
   setBasemapLayout(patch: Partial<PersistedBasemapPrefs>): void;
   setViewport(patch: ViewportPatch): void;
   selectAirfield(airfieldId: string): void;
@@ -317,6 +337,10 @@ export function ForecastStoreProvider({
       theme: saved.theme,
       localPins: saved.localPins,
       basemapLayout,
+      railWidthPx: saved.railWidthPx,
+      sideDockWidthPx: saved.sideDockWidthPx,
+      bottomDockHeightPx: saved.bottomDockHeightPx,
+      railCollapsed: saved.railCollapsed ?? false,
       storageAvailable: storage.isPersistentAvailable(),
     };
   }, [initialSearch, storage]);
@@ -334,6 +358,15 @@ export function ForecastStoreProvider({
   const [inspectorOpen, setInspectorOpenState] = useState<boolean>(true);
   const [inspectorView, setInspectorViewState] = useState<InspectorViewId>(initialHydration.url.view);
   const [inspectorDock, setInspectorDockState] = useState<InspectorDockMode>(initialHydration.url.dock);
+
+  const [railWidthPx, setRailWidthPxState] = useState<number | undefined>(initialHydration.railWidthPx);
+  const [sideDockWidthPx, setSideDockWidthPxState] = useState<number | undefined>(
+    initialHydration.sideDockWidthPx,
+  );
+  const [bottomDockHeightPx, setBottomDockHeightPxState] = useState<number | undefined>(
+    initialHydration.bottomDockHeightPx,
+  );
+  const [railCollapsed, setRailCollapsedState] = useState<boolean>(initialHydration.railCollapsed);
 
   const [zoom, setZoomState] = useState<number>(initialHydration.url.z);
   const [centerLat, setCenterLatState] = useState<number>(DOMAIN_CENTER.lat);
@@ -560,6 +593,10 @@ export function ForecastStoreProvider({
       inspectorOpen,
       inspectorView,
       inspectorDock,
+      railWidthPx,
+      sideDockWidthPx,
+      bottomDockHeightPx,
+      railCollapsed,
       zoom,
       centerLat,
       centerLng,
@@ -597,6 +634,10 @@ export function ForecastStoreProvider({
       inspectorOpen,
       inspectorView,
       inspectorDock,
+      railWidthPx,
+      sideDockWidthPx,
+      bottomDockHeightPx,
+      railCollapsed,
       zoom,
       centerLat,
       centerLng,
@@ -740,6 +781,71 @@ export function ForecastStoreProvider({
     setInspectorDockState(dock);
   }, []);
 
+  const setRailWidthPx = useCallback(
+    (px: number) => {
+      if (typeof px !== 'number' || !Number.isFinite(px)) return;
+      const rounded = Math.round(px);
+      if (rounded < RAIL_MIN_PX || rounded > RAIL_MAX_PX) return;
+      setRailWidthPxState(rounded);
+      storage.update({ railWidthPx: rounded });
+      setStorageAvailable(storage.isPersistentAvailable());
+    },
+    [storage],
+  );
+
+  const setSideDockWidthPx = useCallback(
+    (px: number) => {
+      if (typeof px !== 'number' || !Number.isFinite(px)) return;
+      const rounded = Math.round(px);
+      if (rounded < SIDE_DOCK_MIN_PX || rounded > SIDE_DOCK_PERSIST_MAX_PX) return;
+      setSideDockWidthPxState(rounded);
+      storage.update({ sideDockWidthPx: rounded });
+      setStorageAvailable(storage.isPersistentAvailable());
+    },
+    [storage],
+  );
+
+  const setBottomDockHeightPx = useCallback(
+    (px: number) => {
+      if (typeof px !== 'number' || !Number.isFinite(px)) return;
+      const rounded = Math.round(px);
+      if (rounded < BOTTOM_DOCK_MIN_PX || rounded > BOTTOM_DOCK_PERSIST_MAX_PX) return;
+      setBottomDockHeightPxState(rounded);
+      storage.update({ bottomDockHeightPx: rounded });
+      setStorageAvailable(storage.isPersistentAvailable());
+    },
+    [storage],
+  );
+
+  const setRailCollapsed = useCallback(
+    (collapsed: boolean) => {
+      if (typeof collapsed !== 'boolean') return;
+      setRailCollapsedState(collapsed);
+      storage.update({ railCollapsed: collapsed });
+      setStorageAvailable(storage.isPersistentAvailable());
+    },
+    [storage],
+  );
+
+  const resetPaneSize = useCallback(
+    (pane: PaneId) => {
+      if (pane === 'rail') {
+        setRailWidthPxState(undefined);
+        storage.update({ railWidthPx: undefined });
+      } else if (pane === 'sideDock') {
+        setSideDockWidthPxState(undefined);
+        storage.update({ sideDockWidthPx: undefined });
+      } else if (pane === 'bottomDock') {
+        setBottomDockHeightPxState(undefined);
+        storage.update({ bottomDockHeightPx: undefined });
+      } else {
+        return;
+      }
+      setStorageAvailable(storage.isPersistentAvailable());
+    },
+    [storage],
+  );
+
   const setBasemapLayout = useCallback(
     (patch: Partial<PersistedBasemapPrefs>) => {
       const normalizedPatch: Partial<PersistedBasemapPrefs> =
@@ -846,6 +952,11 @@ export function ForecastStoreProvider({
       toggleInspector,
       setInspectorView,
       setInspectorDock,
+      setRailWidthPx,
+      setSideDockWidthPx,
+      setBottomDockHeightPx,
+      setRailCollapsed,
+      resetPaneSize,
       setBasemapLayout,
       setViewport,
       selectAirfield,
@@ -873,6 +984,11 @@ export function ForecastStoreProvider({
       toggleInspector,
       setInspectorView,
       setInspectorDock,
+      setRailWidthPx,
+      setSideDockWidthPx,
+      setBottomDockHeightPx,
+      setRailCollapsed,
+      resetPaneSize,
       setBasemapLayout,
       setViewport,
       selectAirfield,
