@@ -188,7 +188,7 @@ const DAY_PROFILES: readonly DaySynopticProfile[] = [
   },
 ];
 
-const MAX_CACHE_ENTRIES = 256;
+const MAX_CACHE_ENTRIES = 128;
 const gridBundleCache = new Map<string, CachedStatBundle>();
 const daySynopticCache = new Map<string, DaySynopticGridCache>();
 const memberTableCache = new Map<string, MemberPerturbations>();
@@ -694,110 +694,52 @@ function finalizeAccumulator(layer: SoaringLayer, acc: MutableBundleAccumulator)
   };
 }
 
-function buildEmptyLayerStatBundle(layer: SoaringLayer): CachedStatBundle {
+function buildLayerStatBundle(
+  layer: SoaringLayer,
+  day: number,
+  hour: number,
+  polar: GliderPolar,
+  empty: boolean,
+  stale: boolean,
+): CachedStatBundle {
   const geo = getStaticGeographyCache();
   const n = geo.cellCount;
   const quad: QuantizedByteQuad = { p10: 0, p50: 0, p90: 0, spread: 0 };
   const acc = createAccumulator(n);
 
+  if (empty) {
+    for (let i = 0; i < n; i++) {
+      computeEmptyByteQuad(layer, geo.hsurf_m[i], quad);
+      recordQuad(acc, i, quad);
+    }
+    return finalizeAccumulator(layer, acc);
+  }
+
+  const syn = getDaySynopticCache(geo, day, stale);
+
+  if (layer === 'pfd') {
+    const ws = createDailyWorkspace();
+    for (let i = 0; i < n; i++) {
+      const count = evaluateDailyMemberBase(geo, syn, i, day, stale, ws);
+      quantizeDailyPfdForPolar(ws, count, polar, quad);
+      recordQuad(acc, i, quad);
+    }
+    return finalizeAccumulator('pfd', acc);
+  }
+
+  const ws = createHourlyWorkspace();
   for (let i = 0; i < n; i++) {
-    computeEmptyByteQuad(layer, geo.hsurf_m[i], quad);
+    const count = evaluateHourlyMemberPhysics(geo, syn, i, day, hour, stale, ws);
+    if (layer === 'wstar') {
+      quantizeMemberBuffer('wstar', ws.wstarBuf, count, quad);
+    } else if (layer === 'hcrit') {
+      quantizeMemberBuffer('hcrit', ws.hcritBuf, count, quad);
+    } else {
+      quantizeMemberXcForPolar(ws, count, geo.hsurf_m[i], polar, quad);
+    }
     recordQuad(acc, i, quad);
   }
   return finalizeAccumulator(layer, acc);
-}
-
-function buildDailyPfdBundles(
-  day: number,
-  hour: number,
-  requestedPolar: GliderPolar,
-  stale: boolean,
-): CachedStatBundle {
-  const geo = getStaticGeographyCache();
-  const n = geo.cellCount;
-  const syn = getDaySynopticCache(geo, day, stale);
-  const quad: QuantizedByteQuad = { p10: 0, p50: 0, p90: 0, spread: 0 };
-  const ws = createDailyWorkspace();
-
-  const accByPolar: Record<GliderPolar, MutableBundleAccumulator> = {
-    club: createAccumulator(n),
-    '15m': createAccumulator(n),
-    '18m': createAccumulator(n),
-    open: createAccumulator(n),
-  };
-
-  for (let i = 0; i < n; i++) {
-    const count = evaluateDailyMemberBase(geo, syn, i, day, stale, ws);
-    for (const p of ALL_POLARS) {
-      quantizeDailyPfdForPolar(ws, count, p, quad);
-      recordQuad(accByPolar[p], i, quad);
-    }
-  }
-
-  let requestedBundle!: CachedStatBundle;
-  for (const p of ALL_POLARS) {
-    const bundle = finalizeAccumulator('pfd', accByPolar[p]);
-    putBundleCache(makeBundleKey('pfd', day, hour, p, false, stale), bundle);
-    if (p === requestedPolar) requestedBundle = bundle;
-  }
-  return requestedBundle;
-}
-
-function buildHourlyLayerBundles(
-  requestedLayer: Exclude<SoaringLayer, 'pfd'>,
-  day: number,
-  hour: number,
-  requestedPolar: GliderPolar,
-  stale: boolean,
-): CachedStatBundle {
-  const geo = getStaticGeographyCache();
-  const n = geo.cellCount;
-  const syn = getDaySynopticCache(geo, day, stale);
-  const quad: QuantizedByteQuad = { p10: 0, p50: 0, p90: 0, spread: 0 };
-  const ws = createHourlyWorkspace();
-
-  const wstarAcc = createAccumulator(n);
-  const hcritAcc = createAccumulator(n);
-  const xcAccByPolar: Record<GliderPolar, MutableBundleAccumulator> = {
-    club: createAccumulator(n),
-    '15m': createAccumulator(n),
-    '18m': createAccumulator(n),
-    open: createAccumulator(n),
-  };
-
-  for (let i = 0; i < n; i++) {
-    const count = evaluateHourlyMemberPhysics(geo, syn, i, day, hour, stale, ws);
-    const hsurfM = geo.hsurf_m[i];
-
-    // Quantize per-polar XC before sorting ws.wstarBuf/ws.hcritBuf so member indices stay aligned
-    for (const p of ALL_POLARS) {
-      quantizeMemberXcForPolar(ws, count, hsurfM, p, quad);
-      recordQuad(xcAccByPolar[p], i, quad);
-    }
-
-    quantizeMemberBuffer('wstar', ws.wstarBuf, count, quad);
-    recordQuad(wstarAcc, i, quad);
-
-    quantizeMemberBuffer('hcrit', ws.hcritBuf, count, quad);
-    recordQuad(hcritAcc, i, quad);
-  }
-
-  const wstarBundle = finalizeAccumulator('wstar', wstarAcc);
-  putBundleCache(makeBundleKey('wstar', day, hour, '18m', false, stale), wstarBundle);
-
-  const hcritBundle = finalizeAccumulator('hcrit', hcritAcc);
-  putBundleCache(makeBundleKey('hcrit', day, hour, '18m', false, stale), hcritBundle);
-
-  let requestedXcBundle!: CachedStatBundle;
-  for (const p of ALL_POLARS) {
-    const bundle = finalizeAccumulator('xc', xcAccByPolar[p]);
-    putBundleCache(makeBundleKey('xc', day, hour, p, false, stale), bundle);
-    if (p === requestedPolar) requestedXcBundle = bundle;
-  }
-
-  if (requestedLayer === 'wstar') return wstarBundle;
-  if (requestedLayer === 'hcrit') return hcritBundle;
-  return requestedXcBundle;
 }
 
 function getOrComputeStatBundle(
@@ -812,17 +754,9 @@ function getOrComputeStatBundle(
   const cached = gridBundleCache.get(key);
   if (cached) return cached;
 
-  if (empty) {
-    const built = buildEmptyLayerStatBundle(layer);
-    putBundleCache(key, built);
-    return built;
-  }
-
-  if (layer === 'pfd') {
-    return buildDailyPfdBundles(day, hour, polar, stale);
-  }
-
-  return buildHourlyLayerBundles(layer, day, hour, polar, stale);
+  const built = buildLayerStatBundle(layer, day, hour, polar, empty, stale);
+  putBundleCache(key, built);
+  return built;
 }
 
 /**
