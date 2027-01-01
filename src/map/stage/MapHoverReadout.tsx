@@ -76,15 +76,22 @@ export function MapHoverReadout({
   localPins,
   layout,
 }: MapHoverReadoutProps) {
+  const cardClassName = `wf2-hover-card${layout.compactHover ? ' wf2-hover-card--compact' : ''}`;
   const style = {
     top: `${layout.hoverTopPx}px`,
     left: `${layout.hoverLeftPx}px`,
+    ...(layout.compactHover
+      ? {
+          maxWidth: `${layout.hoverWidthPx}px`,
+          maxHeight: `${layout.hoverHeightPx}px`,
+        }
+      : {}),
   };
 
   if (hoveredPoint !== null) {
     if (!hoveredPoint.insideDomain) {
       return (
-        <div className="wf2-hover-card" style={style} data-testid="map-hover-readout" aria-live="polite">
+        <div className={cardClassName} style={style} data-testid="map-hover-readout" aria-live="polite">
           <div className="wf2-hover-title">
             <span>Outside ICON-CH domain</span>
           </div>
@@ -121,7 +128,7 @@ export function MapHoverReadout({
             });
 
     return (
-      <div className="wf2-hover-card" style={style} data-testid="map-hover-readout" aria-live="polite">
+      <div className={cardClassName} style={style} data-testid="map-hover-readout" aria-live="polite">
         <div className="wf2-hover-title">
           <span>{title}</span>
           <span className="wf2-hover-elev">
@@ -150,7 +157,7 @@ export function MapHoverReadout({
 
   if (outsideDomain || (selectedAnalysis !== null && !selectedAnalysis.inside_domain)) {
     return (
-      <div className="wf2-hover-card" style={style} data-testid="map-hover-readout" aria-live="polite">
+      <div className={cardClassName} style={style} data-testid="map-hover-readout" aria-live="polite">
         <div className="wf2-hover-title">
           <span>Outside ICON-CH domain</span>
         </div>
@@ -194,7 +201,7 @@ export function MapHoverReadout({
   const placeTitle = selectedAnalysis.airfield?.name ?? matchedPin?.label ?? 'Selected point';
 
   return (
-    <div className="wf2-hover-card" style={style} data-testid="map-hover-readout" aria-live="polite">
+    <div className={cardClassName} style={style} data-testid="map-hover-readout" aria-live="polite">
       <div className="wf2-hover-title">
         <span>{placeTitle}</span>
         <span className="wf2-hover-elev">{formatAltitude(selectedAnalysis.hsurf_m, units)}</span>
