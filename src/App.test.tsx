@@ -2,19 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Wf2Env } from './contracts/env';
-import type {
-  CycleManifest,
-  DemoScenario,
-  DomainPeaksRequest,
-  DomainPeaksSummary,
-  ForecastDataClient,
-  LayerGridRequest,
-  PointAnalysisRequest,
-  PointAnalysisResponse,
-  QuantizedLayerGrid,
-  TerrainElevationGrid,
-} from './contracts/forecast';
-import { CANONICAL_AIRFIELDS, DAYLIGHT_HOURS, DOMAIN_BOUNDS, modelForDay } from './domain/geo';
+import { SampleForecastDataClient } from './data/client';
 import { createPreferencesStorage, STORAGE_KEY, type StorageLike } from './state';
 
 interface NodeFsLike {
@@ -46,6 +34,8 @@ const DEFAULT_ENV: Wf2Env = {
   enableGmapsBasemap: false,
 };
 
+const SHARED_SAMPLE_CLIENT = new SampleForecastDataClient({ loadingDelayMs: 0 });
+
 function createMemoryStorage(): {
   readonly backing: StorageLike;
   readonly raw: Map<string, string>;
@@ -63,131 +53,6 @@ function createMemoryStorage(): {
     },
   };
   return { backing, raw };
-}
-
-function createFastFakeClient(): ForecastDataClient {
-  return {
-    mode: 'sample',
-    async getLatestManifest(scenario?: DemoScenario): Promise<CycleManifest> {
-      return {
-        schema_version: 1,
-        data_mode: 'sample',
-        updated_utc: '2026-12-30T05:18:00Z',
-        models: {
-          'icon-ch1': {
-            init_time: '2026-12-30T03:00:00Z',
-            resolution_km: 1.0,
-            members: 11,
-            horizon_hours: 33,
-            stale: scenario === 'error',
-          },
-          'icon-ch2': {
-            init_time: '2026-12-30T00:00:00Z',
-            resolution_km: 2.1,
-            members: 21,
-            horizon_hours: 120,
-            stale: scenario === 'error',
-          },
-        },
-        airfields: CANONICAL_AIRFIELDS,
-        title: 'WF-2 Alpine Soaring Forecast',
-        source: 'Sample fixture',
-        disclaimer: 'Sample forecast data (offline prototype)',
-      };
-    },
-
-    async getTerrainGrid(): Promise<TerrainElevationGrid> {
-      return {
-        width: 4,
-        height: 4,
-        bounds: DOMAIN_BOUNDS,
-        hsurf_m: new Uint16Array(16).fill(1100),
-      };
-    },
-
-    async getLayerGrid(req: LayerGridRequest): Promise<QuantizedLayerGrid> {
-      return {
-        layer: req.layer,
-        stat: req.stat,
-        model: modelForDay(req.day),
-        day: req.day,
-        hour: req.hour,
-        polar: req.polar,
-        width: 4,
-        height: 4,
-        bounds: DOMAIN_BOUNDS,
-        values: new Uint8Array(16).fill(req.scenario === 'empty' ? 0 : 120),
-        hsurf_m: req.layer === 'hcrit' ? new Uint16Array(16).fill(1100) : undefined,
-        maxValue: req.scenario === 'empty' ? 0 : 320,
-      };
-    },
-
-    async getDomainPeaks(req: DomainPeaksRequest): Promise<DomainPeaksSummary> {
-      return {
-        day: req.day,
-        hour: req.hour,
-        stat: req.stat,
-        polar: req.polar,
-        peaks: { pfd: 310, wstar: 2.6, hcrit: 2700, xc: 42 },
-        pfdSpreadMaxKm: 90,
-        hcritSpreadMaxM: 280,
-        highSpread: false,
-      };
-    },
-
-    async getPointAnalysis(req: PointAnalysisRequest): Promise<PointAnalysisResponse> {
-      const airfield = CANONICAL_AIRFIELDS.find(
-        (af) => Math.abs(af.lat - req.lat) < 0.05 && Math.abs(af.lng - req.lng) < 0.05,
-      );
-      const skewtByHour: Record<number, PointAnalysisResponse['skewt_by_hour'][number]> = {};
-      for (const h of DAYLIGHT_HOURS) {
-        skewtByHour[h] = {
-          hour: h,
-          p_hpa: [1000, 850, 700, 500, 300],
-          alt_m: [110, 1450, 3010, 5570, 9160],
-          t_c: [20, 10, 0, -18, -44],
-          td_c: [10, 2, -8, -28, -54],
-          u_ms: [2, 5, 8, 12, 18],
-          v_ms: [1, 2, 3, 4, 5],
-          lcl_m: 2600,
-          zero_lvl_m: 3100,
-          hcrit_msl_m: 3200,
-          bl_wind_kt: 12,
-          bl_wind_dir_deg: 240,
-        };
-      }
-      return {
-        lat: req.lat,
-        lng: req.lng,
-        hsurf_m: airfield?.elev_m ?? 1707,
-        inside_domain: true,
-        model: modelForDay(req.day),
-        day: req.day,
-        ...(airfield ? { airfield } : {}),
-        attribution: 'Sample forecast data (offline prototype)',
-        disclaimer: 'Sample forecast data (offline prototype) · v1 thermal layers only',
-        hours: [...DAYLIGHT_HOURS],
-        pfd_by_polar: {
-          club: { p10: 140, p50: 210, p90: 260 },
-          '15m': { p10: 180, p50: 260, p90: 320 },
-          '18m': { p10: 210, p50: 300, p90: 365 },
-          open: { p10: 240, p50: 340, p90: 410 },
-        },
-        wstar: DAYLIGHT_HOURS.map(() => 2.1),
-        hcrit_msl: DAYLIGHT_HOURS.map(() => 3150),
-        hcrit_agl: DAYLIGHT_HOURS.map(() => 1443),
-        hcrit_p10_msl: DAYLIGHT_HOURS.map(() => 2900),
-        hcrit_p90_msl: DAYLIGHT_HOURS.map(() => 3350),
-        xc_by_polar: {
-          club: DAYLIGHT_HOURS.map(() => 64),
-          '15m': DAYLIGHT_HOURS.map(() => 74),
-          '18m': DAYLIGHT_HOURS.map(() => 84),
-          open: DAYLIGHT_HOURS.map(() => 94),
-        },
-        skewt_by_hour: skewtByHour,
-      };
-    },
-  };
 }
 
 function setViewportSize(width: number, height: number): void {
@@ -306,11 +171,10 @@ describe('App resizable workspace shell wiring (WF-4)', () => {
       mem.raw.set(STORAGE_KEY, JSON.stringify({ version: 1, ...options.seedPrefs }));
     }
     const storage = createPreferencesStorage(mem.backing);
-    const client = createFastFakeClient();
     const utils = render(
       <App
         env={DEFAULT_ENV}
-        client={client}
+        client={SHARED_SAMPLE_CLIENT}
         initialSearch={options?.initialSearch ?? '?layer=wstar&dock=side&hour=13'}
         storage={storage}
         syncUrl={false}
