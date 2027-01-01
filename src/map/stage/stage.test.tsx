@@ -249,6 +249,8 @@ function renderStage(options?: {
   settleDelayMs?: number;
   width?: number;
   height?: number;
+  isResizing?: boolean;
+  railCollapsed?: boolean;
 }) {
   let latestStore: ForecastStoreContextValue | null = null;
   const storage = createPreferencesStorage(null);
@@ -257,7 +259,10 @@ function renderStage(options?: {
   const basemapProvider = options?.basemapProvider ?? fakeBase.provider;
   const env = options?.env ?? DEFAULT_ENV;
 
-  const result = render(
+  const renderTree = (overrides?: {
+    readonly isResizing?: boolean;
+    readonly railCollapsed?: boolean;
+  }) => (
     <ForecastStoreProvider
       client={client}
       env={env}
@@ -274,12 +279,18 @@ function renderStage(options?: {
         settleDelayMs={options?.settleDelayMs ?? 90}
         defaultWidth={options?.width ?? 960}
         defaultHeight={options?.height ?? 640}
+        isResizing={overrides?.isResizing ?? options?.isResizing}
+        railCollapsed={overrides?.railCollapsed ?? options?.railCollapsed}
       />
-    </ForecastStoreProvider>,
+    </ForecastStoreProvider>
   );
+
+  const result = render(renderTree());
 
   return {
     ...result,
+    rerenderStage: (overrides: { readonly isResizing?: boolean; readonly railCollapsed?: boolean }) =>
+      result.rerender(renderTree(overrides)),
     getStore: () => {
       if (!latestStore) throw new Error('Store not initialized');
       return latestStore;
@@ -1016,5 +1027,381 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     });
     expect(getStore().state.zoom).toBeCloseTo(liveZoomBeforeToggle, 1);
     expect(markersLayer.style.transform).toBe('');
+  });
+
+  it('offsets hoverCard cleanly below collapsed LayerRail expand pill with zero overlap across all 5 HUD boxes', () => {
+    const cases: readonly {
+      readonly label: string;
+      readonly w: number;
+      readonly h: number;
+      readonly inspectorOpen: boolean;
+      readonly inspectorDock: 'side' | 'bottom';
+    }[] = [
+      { label: '400x260 bottom floor', w: 400, h: 260, inspectorOpen: true, inspectorDock: 'bottom' },
+      { label: '400x260 side', w: 400, h: 260, inspectorOpen: true, inspectorDock: 'side' },
+      { label: '400x260 closed', w: 400, h: 260, inspectorOpen: false, inspectorDock: 'side' },
+      { label: '400x600 narrow-desktop auto-collapse', w: 400, h: 600, inspectorOpen: true, inspectorDock: 'side' },
+      { label: '400x600 bottom', w: 400, h: 600, inspectorOpen: true, inspectorDock: 'bottom' },
+      { label: '480x800 narrow-desktop auto-collapse', w: 480, h: 800, inspectorOpen: true, inspectorDock: 'side' },
+      { label: '480x800 bottom', w: 480, h: 800, inspectorOpen: true, inspectorDock: 'bottom' },
+      { label: '1280x800 desktop side', w: 1280, h: 800, inspectorOpen: true, inspectorDock: 'side' },
+      { label: '1280x800 desktop bottom', w: 1280, h: 800, inspectorOpen: true, inspectorDock: 'bottom' },
+    ];
+
+    for (const c of cases) {
+      const collapsedLayout = computeHudLayout({
+        stageWidth: c.w,
+        stageHeight: c.h,
+        inspectorOpen: c.inspectorOpen,
+        inspectorDock: c.inspectorDock,
+        railCollapsed: true,
+      });
+      expect(collapsedLayout.hoverTopPx, `${c.label}: hoverTopPx`).toBeGreaterThanOrEqual(54);
+
+      const boxes = computeHudBoundingBoxes(c.w, c.h, collapsedLayout);
+      expect(boxes.expandPill, `${c.label}: expandPill defined`).toEqual({
+        left: 12,
+        top: 12,
+        right: 120,
+        bottom: 46,
+      });
+
+      const entries = [
+        ['expandPill', boxes.expandPill!],
+        ['hoverCard', boxes.hoverCard],
+        ['legend', boxes.legend],
+        ['zoomControls', boxes.zoomControls],
+        ['attribution', boxes.attribution],
+      ] as const;
+
+      for (const [name, rect] of entries) {
+        expect(rect.left, `${c.label} ${name}.left`).toBeGreaterThanOrEqual(0);
+        expect(rect.top, `${c.label} ${name}.top`).toBeGreaterThanOrEqual(0);
+        expect(rect.right, `${c.label} ${name}.right`).toBeLessThanOrEqual(c.w);
+        expect(rect.bottom, `${c.label} ${name}.bottom`).toBeLessThanOrEqual(c.h);
+      }
+
+      for (let i = 0; i < entries.length; i += 1) {
+        for (let j = i + 1; j < entries.length; j += 1) {
+          const [nameA, rectA] = entries[i]!;
+          const [nameB, rectB] = entries[j]!;
+          expect(
+            rectsOverlap(rectA, rectB),
+            `${c.label}: ${nameA} ${JSON.stringify(rectA)} overlaps ${nameB} ${JSON.stringify(rectB)}`,
+          ).toBe(false);
+        }
+      }
+
+      // Expanded rail keeps hoverTopPx at edge padding (12px) and omits expandPill
+      const expandedLayout = computeHudLayout({
+        stageWidth: c.w,
+        stageHeight: c.h,
+        inspectorOpen: c.inspectorOpen,
+        inspectorDock: c.inspectorDock,
+        railCollapsed: false,
+      });
+      expect(expandedLayout.hoverTopPx, `${c.label}: expanded hoverTopPx`).toBe(12);
+      const expandedBoxes = computeHudBoundingBoxes(c.w, c.h, expandedLayout);
+      expect(expandedBoxes.expandPill).toBeUndefined();
+    }
+
+    // Custom 32px-tall expand pill (matching paneLayout.RAIL_EXPAND_PILL_BOX) offsets hoverTopPx to 52px
+    const customLayout = computeHudLayout({
+      stageWidth: 400,
+      stageHeight: 260,
+      inspectorOpen: true,
+      inspectorDock: 'bottom',
+      railCollapsed: true,
+      railExpandPillBox: { left: 12, top: 12, width: 108, height: 32 },
+    });
+    expect(customLayout.hoverTopPx).toBe(52);
+    const customBoxes = computeHudBoundingBoxes(400, 260, customLayout);
+    expect(customBoxes.expandPill).toEqual({ left: 12, top: 12, right: 120, bottom: 44 });
+    expect(rectsOverlap(customBoxes.expandPill!, customBoxes.hoverCard)).toBe(false);
+    expect(rectsOverlap(customBoxes.hoverCard, customBoxes.attribution)).toBe(false);
+
+    // Invalid custom railExpandPillBox fails closed with RangeError
+    expect(() =>
+      computeHudLayout({
+        stageWidth: 400,
+        stageHeight: 260,
+        inspectorOpen: true,
+        inspectorDock: 'side',
+        railCollapsed: true,
+        railExpandPillBox: { left: -1, top: 12, width: 108, height: 34 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      computeHudLayout({
+        stageWidth: 400,
+        stageHeight: 260,
+        inspectorOpen: true,
+        inspectorDock: 'side',
+        railCollapsed: true,
+        railExpandPillBox: { left: 12, top: 12, width: 0, height: 34 },
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it('applies computed hoverTopPx in MapHoverReadout when railCollapsed toggles and avoids hardcoded top in MapStage.css', async () => {
+    const { getStore, rerenderStage } = renderStage({
+      width: 400,
+      height: 600,
+      railCollapsed: false,
+    });
+    await waitFor(() => {
+      expect(getStore().state.selectedAnalysis).not.toBeNull();
+    });
+
+    const hoverExpanded = screen.getByTestId('map-hover-readout');
+    expect(hoverExpanded.style.top).toBe('12px');
+    expect(screen.getByTestId('iso-contour-map-stage').getAttribute('data-rail-collapsed')).toBe('false');
+
+    rerenderStage({ railCollapsed: true });
+
+    const hoverCollapsed = screen.getByTestId('map-hover-readout');
+    expect(Number.parseFloat(hoverCollapsed.style.top)).toBeGreaterThanOrEqual(54);
+    expect(screen.getByTestId('iso-contour-map-stage').getAttribute('data-rail-collapsed')).toBe('true');
+
+    // Static CSS guard: .wf2-hover-card must never hardcode top: and .wf2-map-stage must allow 260px bottom floor
+    const proc = (globalThis as { process?: NodeProcessLike }).process;
+    const fs = proc?.getBuiltinModule('node:fs') as NodeFsLike | undefined;
+    const path = proc?.getBuiltinModule('node:path') as NodePathLike | undefined;
+    if (proc && fs && path) {
+      const css = fs.readFileSync(path.resolve(proc.cwd(), 'src/map/stage/MapStage.css'), 'utf8');
+      const hoverRuleMatch = css.match(/\.wf2-hover-card\s*\{[^}]*\}/);
+      expect(hoverRuleMatch).not.toBeNull();
+      expect(hoverRuleMatch![0]).not.toMatch(/\btop\s*:/);
+      const stageRuleMatch = css.match(/\.wf2-map-stage\s*\{[^}]*\}/);
+      expect(stageRuleMatch).not.toBeNull();
+      expect(stageRuleMatch![0]).toMatch(/min-height:\s*260px/);
+      expect(stageRuleMatch![0]).not.toMatch(/\bz-index\s*:/);
+    }
+  });
+
+  it('uses Stage 1 cached blits with anchored center while isResizing={true} and settles crisp Stage 2 within <= 100 ms', async () => {
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeResizeObserver {
+      readonly callback: ResizeObserverCallback;
+      readonly observe = vi.fn();
+      readonly unobserve = vi.fn();
+      readonly disconnect = vi.fn();
+      constructor(cb: ResizeObserverCallback) {
+        this.callback = cb;
+        observers.push({ callback: cb, disconnect: this.disconnect });
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    const triggerResize = (width: number, height: number) => {
+      const entry = {
+        contentRect: { width, height } as DOMRectReadOnly,
+      } as ResizeObserverEntry;
+      act(() => {
+        for (const obs of observers) {
+          obs.callback([entry], {} as ResizeObserver);
+        }
+      });
+    };
+
+    const { getStore, fakeBase, rerenderStage } = renderStage({
+      width: 960,
+      height: 640,
+      isResizing: false,
+    });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    // Zoom in slightly and center at a non-default Alpine point to prove center anchoring during resize
+    act(() => {
+      getStore().actions.setViewport({ zoom: 8.5, centerLat: 46.65, centerLng: 9.1 });
+    });
+
+    const initialRenderCall = fakeBase.renderSpy.mock.calls.at(-1)!;
+    const anchoredViewport = initialRenderCall[1] as ViewportState;
+    expect(anchoredViewport.centerLat).toBeCloseTo(46.65, 3);
+    expect(anchoredViewport.centerLng).toBeCloseTo(9.1, 3);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const markSpy = vi.spyOn(performance, 'mark');
+    markSpy.mockClear();
+    fakeBase.renderSpy.mockClear();
+
+    // Begin drag-resizing: emit 4 rapid ResizeObserver dimension updates
+    rerenderStage({ isResizing: true });
+    expect(screen.getByTestId('iso-contour-map-stage').getAttribute('data-resizing')).toBe('true');
+
+    for (const nextW of [840, 720, 560, 440]) {
+      triggerResize(nextW, 640);
+      const rendered = fakeBase.renderSpy.mock.calls.at(-1)![1] as ViewportState;
+      expect(rendered.width).toBe(nextW);
+      expect(rendered.height).toBe(640);
+      expect(rendered.centerLat).toBeCloseTo(anchoredViewport.centerLat, 3);
+      expect(rendered.centerLng).toBeCloseTo(anchoredViewport.centerLng, 3);
+    }
+
+    const overlayCanvas = screen.getByTestId('overlay-canvas') as HTMLCanvasElement;
+    expect(overlayCanvas.width).toBe(440);
+    expect(overlayCanvas.height).toBe(640);
+
+    // Stage 1 fast blits MUST run during drag, and Stage 2 MUST NOT run during drag
+    const panMarks = markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.PAN_FRAME);
+    const settleStartsDuringDrag = markSpy.mock.calls.filter(
+      ([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START,
+    );
+    expect(panMarks.length).toBeGreaterThanOrEqual(4);
+    expect(settleStartsDuringDrag.length).toBe(0);
+
+    // Transition isResizing true -> false: must settle crisp Stage 2 within <= 100 ms
+    rerenderStage({ isResizing: false });
+    expect(screen.getByTestId('iso-contour-map-stage').getAttribute('data-resizing')).toBe('false');
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(0);
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(1);
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_END).length,
+    ).toBe(1);
+  });
+
+  it('cancels pending resize settle timers cleanly on renewed drag and component unmount, and settles discrete resizes', async () => {
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeResizeObserver {
+      readonly callback: ResizeObserverCallback;
+      readonly observe = vi.fn();
+      readonly unobserve = vi.fn();
+      readonly disconnect = vi.fn();
+      constructor(cb: ResizeObserverCallback) {
+        this.callback = cb;
+        observers.push({ callback: cb, disconnect: this.disconnect });
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    const triggerResize = (width: number, height: number) => {
+      const entry = {
+        contentRect: { width, height } as DOMRectReadOnly,
+      } as ResizeObserverEntry;
+      act(() => {
+        for (const obs of observers) {
+          obs.callback([entry], {} as ResizeObserver);
+        }
+      });
+    };
+
+    const { getStore, rerenderStage, unmount } = renderStage({
+      width: 960,
+      height: 640,
+      isResizing: false,
+    });
+    await waitFor(() => {
+      expect(getStore().state.layerGrid).not.toBeNull();
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const markSpy = vi.spyOn(performance, 'mark');
+    markSpy.mockClear();
+
+    // 1. Renewed drag cancels pending settle timer from previous drag release
+    rerenderStage({ isResizing: true });
+    triggerResize(700, 640);
+    rerenderStage({ isResizing: false });
+
+    act(() => {
+      vi.advanceTimersByTime(25);
+    });
+    // Start a renewed drag before the settle timer fires
+    rerenderStage({ isResizing: true });
+    triggerResize(620, 640);
+
+    // Advance well past 100 ms while renewed drag is active: ZERO Stage 2 passes may fire
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(0);
+
+    // Release renewed drag and verify crisp Stage 2 settles once within <= 100 ms
+    rerenderStage({ isResizing: false });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(1);
+
+    // 2. Discrete resize steps (e.g. keyboard Arrow resize with isResizing={false}) coalesce to 1 Stage 2 settle
+    markSpy.mockClear();
+    triggerResize(604, 640);
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    triggerResize(588, 640);
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.PAN_FRAME).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(0);
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(1);
+
+    // 3. Starting isResizing while a wheel settle is pending cancels the wheel settle without
+    //    blocking the subsequent resize-end Stage 2 settle.
+    markSpy.mockClear();
+    const surface = screen.getByTestId('map-interaction-surface');
+    fireEvent.wheel(surface, { deltaY: -200, clientX: 290, clientY: 320 });
+    rerenderStage({ isResizing: true });
+    triggerResize(540, 640);
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(0);
+    rerenderStage({ isResizing: false });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(1);
+
+    // 4. Unmount while a settle timer is pending cancels timer & disconnects ResizeObserver cleanly
+    markSpy.mockClear();
+    rerenderStage({ isResizing: true });
+    triggerResize(520, 640);
+    rerenderStage({ isResizing: false });
+    unmount();
+
+    for (const obs of observers) {
+      expect(obs.disconnect).toHaveBeenCalled();
+    }
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(
+      markSpy.mock.calls.filter(([name]) => name === PERF_MARKS.CONTOUR_SETTLE_START).length,
+    ).toBe(0);
   });
 });

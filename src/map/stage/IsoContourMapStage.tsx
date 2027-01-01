@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -13,7 +14,7 @@ import {
   DOMAIN_BOUNDS,
   DOMAIN_CENTER,
 } from '../../domain/geo';
-import { selectActiveModel, useForecastStore } from '../../state';
+import { MAP_MIN_HEIGHT_PX, selectActiveModel, useForecastStore } from '../../state';
 import {
   createIsoContourRenderer,
   normalizeOverlayOpacity,
@@ -46,6 +47,8 @@ export interface IsoContourMapStageProps {
   readonly settleDelayMs?: number;
   readonly defaultWidth?: number;
   readonly defaultHeight?: number;
+  readonly isResizing?: boolean;
+  readonly railCollapsed?: boolean;
 }
 
 const REFERENCE_CITIES: readonly { readonly name: string; readonly lat: number; readonly lng: number }[] = [
@@ -62,6 +65,8 @@ const REFERENCE_CITIES: readonly { readonly name: string; readonly lat: number; 
 const DRAG_THRESHOLD_PX = 4;
 const WHEEL_ZOOM_SENSITIVITY = 0.0025;
 const MAX_WHEEL_DELTA_Z = 0.6;
+const RESIZE_SETTLE_DELAY_MS = 60;
+const LEGEND_COMPACT_HEIGHT_THRESHOLD_PX = 236;
 
 interface DragSession {
   readonly pointerId: number;
@@ -101,6 +106,8 @@ export function IsoContourMapStage({
   settleDelayMs = SETTLE_DELAY_MS,
   defaultWidth = 960,
   defaultHeight = 640,
+  isResizing = false,
+  railCollapsed = false,
 }: IsoContourMapStageProps) {
   const { state, actions } = useForecastStore();
 
@@ -112,12 +119,15 @@ export function IsoContourMapStage({
   const markersLayerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<IsoContourRenderer | null>(null);
   const isInteractingRef = useRef<boolean>(false);
+  const isResizingRef = useRef<boolean>(isResizing);
+  const wasResizingRef = useRef<boolean>(isResizing);
+  const resizePendingSettleRef = useRef<boolean>(false);
   const lastDrawnMetricsRef = useRef<ViewportMetrics | null>(null);
   const dragRef = useRef<DragSession | null>(null);
 
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>(() => ({
     width: Math.max(320, defaultWidth),
-    height: Math.max(300, defaultHeight),
+    height: Math.max(MAP_MIN_HEIGHT_PX, defaultHeight),
   }));
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
@@ -126,26 +136,38 @@ export function IsoContourMapStage({
     const el = stageRef.current;
     if (!el) return;
 
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const nextW = Math.round(rect.width);
-        const nextH = Math.round(rect.height);
-        setStageSize((prev) => (prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }));
+    const applySize = (rawW: number, rawH: number) => {
+      if (rawW > 0 && rawH > 0) {
+        const nextW = Math.round(rawW);
+        const nextH = Math.round(rawH);
+        setStageSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+        );
       }
+    };
+
+    const measure = (entries?: readonly ResizeObserverEntry[]) => {
+      const contentRect = entries?.[0]?.contentRect;
+      if (contentRect && contentRect.width > 0 && contentRect.height > 0) {
+        applySize(contentRect.width, contentRect.height);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      applySize(rect.width, rect.height);
     };
 
     measure();
 
     if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(measure);
+      const observer = new ResizeObserver((entries) => measure(entries));
       observer.observe(el);
       return () => observer.disconnect();
     }
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('resize', measure);
-      return () => window.removeEventListener('resize', measure);
+      const handleWindowResize = () => measure();
+      window.addEventListener('resize', handleWindowResize);
+      return () => window.removeEventListener('resize', handleWindowResize);
     }
     return undefined;
   }, []);
@@ -178,12 +200,23 @@ export function IsoContourMapStage({
   renderedMetricsRef.current = metrics;
 
   const metricsRef = useRef<ViewportMetrics>(metrics);
-  if (
-    !isInteractingRef.current ||
+  if (!isInteractingRef.current) {
+    metricsRef.current = metrics;
+  } else if (
     metricsRef.current.width !== metrics.width ||
     metricsRef.current.height !== metrics.height
   ) {
-    metricsRef.current = metrics;
+    // Preserve the live interactive geographic center & zoom when container dimensions change mid-pan/zoom.
+    metricsRef.current = computeViewportMetrics(
+      {
+        centerLat: metricsRef.current.centerLat,
+        centerLng: metricsRef.current.centerLng,
+        zoom: metricsRef.current.zoom,
+        width: metrics.width,
+        height: metrics.height,
+      },
+      activeBounds,
+    );
   }
 
   const lastStoreViewportRef = useRef<ViewportCoords>({
@@ -221,9 +254,19 @@ export function IsoContourMapStage({
         stageHeight: stageSize.height,
         inspectorOpen: state.inspectorOpen,
         inspectorDock: state.inspectorDock,
+        railCollapsed,
       }),
-    [stageSize.width, stageSize.height, state.inspectorOpen, state.inspectorDock],
+    [stageSize.width, stageSize.height, state.inspectorOpen, state.inspectorDock, railCollapsed],
   );
+
+  const stageStyle = useMemo<CSSProperties | undefined>(() => {
+    if (hudLayout.legendHeightPx >= LEGEND_COMPACT_HEIGHT_THRESHOLD_PX) {
+      return undefined;
+    }
+    return {
+      '--wf4-legend-max-height': `${hudLayout.legendHeightPx}px`,
+    } as CSSProperties;
+  }, [hudLayout.legendHeightPx]);
 
   const drawCanvases = useCallback((targetMetrics: ViewportMetrics, interactive: boolean) => {
     const renderer = rendererRef.current;
@@ -272,12 +315,17 @@ export function IsoContourMapStage({
     const renderer = rendererRef.current ?? createIsoContourRenderer();
     rendererRef.current = renderer;
     lastDrawnMetricsRef.current = null;
-    drawCanvases(metricsRef.current, isInteractingRef.current);
+    const interactive = isInteractingRef.current || isResizingRef.current;
+    if (isResizingRef.current) {
+      resizePendingSettleRef.current = true;
+    }
+    drawCanvases(metricsRef.current, interactive);
     return () => {
       renderer.dispose();
       if (rendererRef.current === renderer) {
         rendererRef.current = null;
       }
+      resizePendingSettleRef.current = false;
       lastDrawnMetricsRef.current = null;
     };
   }, [drawCanvases]);
@@ -331,7 +379,26 @@ export function IsoContourMapStage({
     [actions],
   );
 
-  // Re-render canvases when grid, viewport, theme, style, CVD, or provider changes.
+  const effectiveResizeSettleMs = Math.min(settleDelayMs, RESIZE_SETTLE_DELAY_MS);
+
+  const scheduleResizeSettle = useCallback(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    resizePendingSettleRef.current = true;
+    renderer.scheduleSettle(() => {
+      if (isResizingRef.current || isInteractingRef.current) {
+        return;
+      }
+      resizePendingSettleRef.current = false;
+      const settled = metricsRef.current;
+      lastDrawnMetricsRef.current = settled;
+      applyOverlayTransform(renderedMetricsRef.current, settled);
+      syncZoomPill(settled.zoom);
+      drawCanvases(settled, false);
+    }, effectiveResizeSettleMs);
+  }, [applyOverlayTransform, drawCanvases, effectiveResizeSettleMs, syncZoomPill]);
+
+  // Re-render canvases when grid, viewport, theme, style, CVD, provider, size, or resize state changes.
   useEffect(() => {
     const currentStoreViewport: ViewportCoords = {
       zoom: state.zoom,
@@ -356,17 +423,23 @@ export function IsoContourMapStage({
     }
 
     const prevDeps = lastRenderDepsRef.current;
-    const nonViewportUnchanged =
+    const sizeChanged =
       prevDeps !== null &&
-      prevDeps.basemapProvider === basemapProvider &&
-      prevDeps.effectiveStyle === effectiveStyle &&
-      prevDeps.theme === state.theme &&
-      prevDeps.layerGrid === state.layerGrid &&
-      prevDeps.terrainGrid === state.terrainGrid &&
-      prevDeps.cvdSafe === state.basemapLayout.cvdSafe &&
-      prevDeps.scenario === state.scenario &&
-      prevDeps.width === metrics.width &&
-      prevDeps.height === metrics.height;
+      (prevDeps.width !== metrics.width || prevDeps.height !== metrics.height);
+    const contentChanged =
+      prevDeps === null ||
+      prevDeps.basemapProvider !== basemapProvider ||
+      prevDeps.effectiveStyle !== effectiveStyle ||
+      prevDeps.theme !== state.theme ||
+      prevDeps.layerGrid !== state.layerGrid ||
+      prevDeps.terrainGrid !== state.terrainGrid ||
+      prevDeps.cvdSafe !== state.basemapLayout.cvdSafe ||
+      prevDeps.scenario !== state.scenario;
+    const nonViewportUnchanged = !contentChanged && !sizeChanged;
+
+    const wasResizing = wasResizingRef.current;
+    isResizingRef.current = isResizing;
+    wasResizingRef.current = isResizing;
 
     lastRenderDepsRef.current = {
       basemapProvider,
@@ -391,7 +464,54 @@ export function IsoContourMapStage({
       lastDrawnMetricsRef.current = metrics;
       applyOverlayTransform(metrics, metrics);
       syncZoomPill(metrics.zoom);
-      drawCanvases(metrics, false);
+      if (isResizing) {
+        resizePendingSettleRef.current = true;
+        drawCanvases(metrics, true);
+      } else {
+        resizePendingSettleRef.current = false;
+        drawCanvases(metrics, false);
+      }
+      return;
+    }
+
+    // While splitter drag-resizing is active: cancel any pending Stage 2 settle and
+    // paint exclusively via Stage 1 cached texture blits so dragging stays at 60 FPS.
+    if (isResizing) {
+      rendererRef.current?.cancelPendingSettle();
+      if (isInteractingRef.current && dragRef.current === null) {
+        // A pending wheel/button zoom settle was cancelled by splitter drag start;
+        // commit its live viewport now so drag-end settle cannot remain blocked.
+        isInteractingRef.current = false;
+        commitStoreViewport(metricsRef.current);
+      }
+      const target = isInteractingRef.current ? metricsRef.current : metrics;
+      applyOverlayTransform(metrics, target);
+      if (sizeChanged || contentChanged) {
+        syncZoomPill(target.zoom);
+        lastDrawnMetricsRef.current = target;
+        resizePendingSettleRef.current = true;
+        drawCanvases(target, true);
+      }
+      return;
+    }
+
+    // Transition isResizing true -> false: keep Stage 1 frame on any final tick and
+    // trigger crisp Stage 2 iso-contour settle within <= 100 ms.
+    if (wasResizing) {
+      const target = isInteractingRef.current ? metricsRef.current : metrics;
+      if (sizeChanged || contentChanged) {
+        applyOverlayTransform(metrics, target);
+        syncZoomPill(target.zoom);
+        lastDrawnMetricsRef.current = target;
+        resizePendingSettleRef.current = true;
+        drawCanvases(target, true);
+      }
+      if (
+        !isInteractingRef.current &&
+        (resizePendingSettleRef.current || rendererRef.current?.getLastStage() === 'stage1-blit')
+      ) {
+        scheduleResizeSettle();
+      }
       return;
     }
 
@@ -402,6 +522,22 @@ export function IsoContourMapStage({
       return;
     }
 
+    // Discrete resize steps (e.g., keyboard Arrow splitter steps or window resize):
+    // blit Stage 1 immediately and coalesce crisp Stage 2 settle within <= 100 ms.
+    if (sizeChanged && !isInteractingRef.current && state.layerGrid !== null) {
+      applyOverlayTransform(metrics, metrics);
+      syncZoomPill(metrics.zoom);
+      lastDrawnMetricsRef.current = metrics;
+      drawCanvases(metrics, true);
+      scheduleResizeSettle();
+      return;
+    }
+
+    if (!isInteractingRef.current && resizePendingSettleRef.current) {
+      rendererRef.current?.cancelPendingSettle();
+      resizePendingSettleRef.current = false;
+    }
+
     const target = isInteractingRef.current ? metricsRef.current : metrics;
     applyOverlayTransform(metrics, target);
     syncZoomPill(target.zoom);
@@ -409,8 +545,11 @@ export function IsoContourMapStage({
     drawCanvases(target, isInteractingRef.current);
   }, [
     applyOverlayTransform,
+    commitStoreViewport,
     drawCanvases,
+    scheduleResizeSettle,
     syncZoomPill,
+    isResizing,
     metrics,
     state.zoom,
     state.centerLat,
@@ -750,12 +889,15 @@ export function IsoContourMapStage({
     <section
       ref={stageRef}
       className={`wf2-map-stage${className ? ` ${className}` : ''}`}
+      style={stageStyle}
       aria-label="Interactive soaring forecast map"
       tabIndex={0}
       data-testid="iso-contour-map-stage"
       data-inspector-dock={hudLayout.mode}
       data-basemap-backend={basemapProvider.id}
       data-zoom={metrics.zoom.toFixed(1)}
+      data-resizing={isResizing ? 'true' : 'false'}
+      data-rail-collapsed={railCollapsed ? 'true' : 'false'}
       onKeyDown={handleKeyDown}
     >
       {/* Layer 1: BasemapProvider canvas render */}
