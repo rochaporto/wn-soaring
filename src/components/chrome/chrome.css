@@ -19,6 +19,9 @@
 .wn-seg-group.is-full {
   display: flex;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .wn-seg-btn {
@@ -37,7 +40,10 @@
 }
 
 .wn-seg-group.is-full .wn-seg-btn {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
 }
 
@@ -301,6 +307,7 @@
 
 .wn-layer-rail {
   width: var(--rail-width);
+  min-width: 0;
   flex-shrink: 0;
   background: var(--surface-card);
   border-right: 1px solid var(--border-default);
@@ -308,8 +315,23 @@
   flex-direction: column;
   justify-content: space-between;
   padding: var(--space-3);
+  overflow-x: hidden;
   overflow-y: auto;
+  box-sizing: border-box;
   z-index: var(--z-rail);
+}
+
+.wn-rail-body {
+  min-width: 0;
+}
+
+.wn-rail-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: var(--space-2);
+  min-width: 0;
 }
 
 .wn-rail-section-title {
@@ -319,26 +341,109 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   margin: 0 0 var(--space-2) 2px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wn-rail-hdr .wn-rail-section-title {
+  margin: 0 0 0 2px;
+}
+
+.wn-rail-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.wn-rail-collapse-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg-primary);
+  border-color: var(--border-strong);
+}
+
+.wn-rail-collapse-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Collapsed LayerRail expand pill inside .wf2-map-pane (matches RAIL_EXPAND_PILL_BOX) */
+.wf2-rail-expand-pill {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  height: 32px;
+  box-sizing: border-box;
+  z-index: 20;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--fg-primary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.wf2-rail-expand-pill:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent-primary);
+}
+
+.wf2-rail-expand-pill:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.wn-layer-rail .wn-seg-btn {
+  padding: 3px 3px;
 }
 
 .wn-layer-stack {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .wn-layer-btn {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
   text-align: left;
   border: 1px solid var(--border-default);
   background: var(--surface-card);
   border-radius: var(--radius-md);
-  padding: 7px 9px;
+  padding: 7px 8px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: 6px;
   min-height: 38px;
   transition: border-color var(--transition-fast), background var(--transition-fast);
 }
@@ -355,8 +460,10 @@
 .wn-layer-meta {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: 2px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .wn-layer-name {
@@ -364,14 +471,21 @@
   font-size: var(--text-sm);
   color: var(--fg-primary);
   line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wn-layer-sub {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: 10.5px;
   color: var(--fg-muted);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .wn-polar-pill {
@@ -384,6 +498,7 @@
   color: var(--fg-primary);
   font-weight: 600;
   font-size: 10px;
+  flex-shrink: 0;
 }
 
 .wn-od4-tag {
@@ -391,6 +506,10 @@
   color: var(--fg-muted);
   text-decoration: underline dotted;
   text-underline-offset: 2px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wn-layer-peak {
@@ -399,6 +518,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--fg-primary);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .wn-od4-note {
@@ -410,6 +530,9 @@
   font-size: 10.5px;
   line-height: 1.35;
   color: var(--fg-muted);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .wn-rail-divider {
@@ -429,6 +552,10 @@
   font-weight: 600;
   cursor: pointer;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: break-word;
   text-align: left;
   line-height: 1.35;
   transition: filter var(--transition-fast);
@@ -442,10 +569,15 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .wn-pin-chip {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -476,6 +608,7 @@
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
   font-size: 10.5px;
 }
 
@@ -483,6 +616,7 @@
   display: flex;
   align-items: stretch;
   gap: 4px;
+  min-width: 0;
 }
 
 .wn-user-pin-row .wn-pin-chip {
@@ -491,6 +625,7 @@
 }
 
 .wn-pin-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -506,6 +641,7 @@
   font-size: var(--text-sm);
   font-weight: 700;
   line-height: 1;
+  flex-shrink: 0;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
@@ -528,6 +664,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .wn-roadmap-badge {
@@ -541,6 +678,9 @@
   font-size: 10.5px;
   color: var(--fg-muted);
   line-height: 1.3;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .wn-roadmap-tag {
@@ -639,16 +779,28 @@
 /* ---------- MapLayoutPopover ---------- */
 
 .wn-map-layout-popover {
-  width: 268px;
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  left: auto;
+  width: min(268px, calc(100% - 24px));
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  box-sizing: border-box;
   background: var(--surface-elevated);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   padding: var(--space-3);
   box-shadow: var(--shadow-md);
-  z-index: var(--z-popover);
+  z-index: 40;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.wn-map-layout-popover .wn-seg-btn {
+  padding: 3px 5px;
 }
 
 .wn-popover-hdr {
@@ -659,17 +811,20 @@
   font-weight: 700;
   font-size: var(--text-sm);
   color: var(--fg-primary);
+  min-width: 0;
 }
 
 .wn-popover-done {
   min-height: 24px;
   padding: 2px 8px;
+  flex-shrink: 0;
 }
 
 .wn-popover-section {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .wn-popover-label {
@@ -729,6 +884,8 @@
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   line-height: 1.38;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .wn-popover-note code {
@@ -756,6 +913,11 @@
     border-bottom: 1px solid var(--border-default);
   }
 
+  .wn-rail-collapse-btn,
+  .wf2-rail-expand-pill {
+    display: none;
+  }
+
   .wn-scrubber-bar {
     flex-direction: column;
     align-items: stretch;
@@ -766,9 +928,5 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-  }
-
-  .wn-map-layout-popover {
-    width: min(300px, calc(100vw - 24px));
   }
 }

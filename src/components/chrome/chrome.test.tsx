@@ -19,11 +19,21 @@ import { CANONICAL_AIRFIELDS, DAYLIGHT_HOURS, DOMAIN_BOUNDS, modelForDay } from 
 import {
   createPreferencesStorage,
   ForecastStoreProvider,
+  RAIL_EXPAND_PILL_BOX,
   useForecastStore,
   type ForecastStoreContextValue,
   type StorageLike,
 } from '../../state';
-import { DaylightScrubber, LayerRail, MapLayoutPopover, TopHeader } from './index';
+import {
+  DaylightScrubber,
+  LayerRail,
+  LayerRailExpandPill,
+  MapLayoutPopover,
+  SplitHandle,
+  TopHeader,
+  type LayerRailExpandPillProps,
+  type SplitHandleProps,
+} from './index';
 
 interface FakeClientOptions {
   readonly mode?: DataMode;
@@ -535,6 +545,89 @@ describe('LayerRail', () => {
     expect(getStore().state.localPins).toHaveLength(0);
     expect(screen.queryByRole('button', { name: /^★ Bernina Pass/ })).toBeNull();
   });
+
+  it('omits the desktop collapse toggle when onToggleCollapse is not supplied', () => {
+    renderWithStore(<LayerRail />);
+    expect(screen.queryByTestId('layer-rail-collapse-btn')).toBeNull();
+  });
+
+  it('exposes the collapse toggle with aria-expanded state and obeys disableCollapseControls', () => {
+    const onToggleCollapse = vi.fn();
+    renderWithStore(
+      <LayerRail collapsed={false} onToggleCollapse={onToggleCollapse} />,
+    );
+
+    const collapseBtn = screen.getByTestId('layer-rail-collapse-btn') as HTMLButtonElement;
+    expect(collapseBtn.getAttribute('aria-label')).toBe('Collapse layers panel');
+    expect(collapseBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(collapseBtn.disabled).toBe(false);
+    expect(collapseBtn.getAttribute('tabindex')).toBeNull();
+
+    fireEvent.click(collapseBtn);
+    expect(onToggleCollapse).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    renderWithStore(
+      <LayerRail collapsed={true} onToggleCollapse={onToggleCollapse} />,
+    );
+    const collapsedBtn = screen.getByTestId('layer-rail-collapse-btn') as HTMLButtonElement;
+    expect(collapsedBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByLabelText('Soaring layers and uncertainty').getAttribute('data-collapsed')).toBe('true');
+
+    cleanup();
+    onToggleCollapse.mockClear();
+    renderWithStore(
+      <LayerRail
+        collapsed={false}
+        onToggleCollapse={onToggleCollapse}
+        disableCollapseControls={true}
+      />,
+    );
+    const disabledBtn = screen.getByTestId('layer-rail-collapse-btn') as HTMLButtonElement;
+    expect(disabledBtn.disabled).toBe(true);
+    expect(disabledBtn.tabIndex).toBe(-1);
+    fireEvent.click(disabledBtn);
+    expect(onToggleCollapse).not.toHaveBeenCalled();
+  });
+});
+
+describe('LayerRailExpandPill', () => {
+  it('exposes aria-expanded="false", default accessible label, and calls onExpand on click', () => {
+    const onExpand = vi.fn();
+    const props: LayerRailExpandPillProps = { onExpand };
+    render(<LayerRailExpandPill {...props} />);
+
+    const btn = screen.getByTestId('layer-rail-expand-btn') as HTMLButtonElement;
+    expect(btn.classList.contains('wf2-rail-expand-pill')).toBe(true);
+    expect(btn.getAttribute('aria-label')).toBe('Expand layers panel');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(btn.textContent).toContain('Layers');
+    expect(btn.disabled).toBe(false);
+    expect(btn.getAttribute('tabindex')).toBeNull();
+
+    fireEvent.click(btn);
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it('obeys disabled (RBAC inertness) and custom ariaLabel', () => {
+    const onExpand = vi.fn();
+    render(
+      <LayerRailExpandPill
+        onExpand={onExpand}
+        disabled={true}
+        ariaLabel="Show soaring layers panel"
+      />,
+    );
+
+    const btn = screen.getByTestId('layer-rail-expand-btn') as HTMLButtonElement;
+    expect(btn.getAttribute('aria-label')).toBe('Show soaring layers panel');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(btn.disabled).toBe(true);
+    expect(btn.tabIndex).toBe(-1);
+
+    fireEvent.click(btn);
+    expect(onExpand).not.toHaveBeenCalled();
+  });
 });
 
 describe('DaylightScrubber', () => {
@@ -791,6 +884,100 @@ interface NodeProcessLike {
   cwd(): string;
   getBuiltinModule(id: string): unknown;
 }
+
+function loadChromeFile(relativeFile: string): string {
+  const proc = (globalThis as { process?: NodeProcessLike }).process;
+  const fs = proc?.getBuiltinModule('node:fs') as NodeFsLike | undefined;
+  const path = proc?.getBuiltinModule('node:path') as NodePathLike | undefined;
+  if (!proc || !fs || !path) {
+    throw new Error('Expected Node.js runtime with process.getBuiltinModule');
+  }
+  return fs.readFileSync(path.resolve(proc.cwd(), 'src/components/chrome', relativeFile), 'utf8');
+}
+
+describe('chrome barrel exports', () => {
+  it('re-exports SplitHandle, SplitHandleProps, and LayerRailExpandPill from src/components/chrome/index.ts', () => {
+    const props: SplitHandleProps = {
+      orientation: 'vertical',
+      deltaSign: 1,
+      value: 244,
+      min: 180,
+      max: 340,
+      label: 'Resize layers panel',
+      testId: 'barrel-split-handle',
+      onChange: vi.fn(),
+      onReset: vi.fn(),
+    };
+    render(<SplitHandle {...props} />);
+    expect(screen.getByTestId('barrel-split-handle').getAttribute('role')).toBe('separator');
+    expect(typeof LayerRailExpandPill).toBe('function');
+  });
+});
+
+describe('chrome.css — LayerRail expand pill, 180px density & MapLayoutPopover containment', () => {
+  const chromeCss = loadChromeFile('chrome.css');
+
+  it('positions .wf2-rail-expand-pill at exact RAIL_EXPAND_PILL_BOX geometry and hides collapse/expand controls at <=720px', () => {
+    const pillBlockMatch = chromeCss.match(/\.wf2-rail-expand-pill\s*\{([^}]+)\}/);
+    expect(pillBlockMatch, 'Expected .wf2-rail-expand-pill rule in chrome.css').not.toBeNull();
+    const pillDecls = pillBlockMatch![1];
+
+    expect(pillDecls).toMatch(/position:\s*absolute;/);
+    expect(pillDecls).toMatch(new RegExp(`top:\\s*${RAIL_EXPAND_PILL_BOX.top}px;`));
+    expect(pillDecls).toMatch(new RegExp(`left:\\s*${RAIL_EXPAND_PILL_BOX.left}px;`));
+    expect(pillDecls).toMatch(new RegExp(`height:\\s*${RAIL_EXPAND_PILL_BOX.height}px;`));
+    expect(pillDecls).toMatch(/box-sizing:\s*border-box;/);
+    expect(pillDecls).toMatch(/z-index:\s*20;/);
+    expect(pillDecls).toMatch(/white-space:\s*nowrap;/);
+
+    const mobileBlockMatch = chromeCss.match(/@media\s*\(max-width:\s*720px\)\s*\{([\s\S]*)\}\s*$/);
+    expect(mobileBlockMatch, 'Expected @media (max-width: 720px) block in chrome.css').not.toBeNull();
+    const mobileBlock = mobileBlockMatch![1];
+    expect(mobileBlock).toMatch(/\.wn-rail-collapse-btn[\s\S]*?display:\s*none;/);
+    expect(mobileBlock).toMatch(/\.wf2-rail-expand-pill[\s\S]*?display:\s*none;/);
+  });
+
+  it('hardens LayerRail segmented controls and layer peaks for 180px narrow width without overflow collisions', () => {
+    expect(chromeCss).toMatch(/\.wn-layer-rail\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*hidden;/s);
+    expect(chromeCss).toMatch(/\.wn-seg-group\.is-full\s+\.wn-seg-btn\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(chromeCss).toMatch(/\.wn-layer-peak\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/s);
+    expect(chromeCss).toMatch(/\.wn-layer-name\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+  });
+
+  it('constrains .wn-map-layout-popover strictly inside .wf2-map-pane with zero legacy fixed/right:176px/@media overrides', () => {
+    const popoverBlockMatch = chromeCss.match(/\.wn-map-layout-popover\s*\{([^}]+)\}/);
+    expect(popoverBlockMatch, 'Expected .wn-map-layout-popover rule in chrome.css').not.toBeNull();
+    const popoverDecls = popoverBlockMatch![1];
+
+    expect(popoverDecls).toMatch(/position:\s*absolute;/);
+    expect(popoverDecls).toMatch(/top:\s*12px;/);
+    expect(popoverDecls).toMatch(/right:\s*12px;/);
+    expect(popoverDecls).toMatch(/left:\s*auto;/);
+    expect(popoverDecls).toMatch(/width:\s*min\(268px,\s*calc\(100%\s*-\s*24px\)\);/);
+    expect(popoverDecls).toMatch(/max-width:\s*calc\(100%\s*-\s*24px\);/);
+    expect(popoverDecls).toMatch(/max-height:\s*calc\(100%\s*-\s*24px\);/);
+    expect(popoverDecls).toMatch(/overflow-y:\s*auto;/);
+    expect(popoverDecls).toMatch(/box-sizing:\s*border-box;/);
+    expect(popoverDecls).toMatch(/z-index:\s*40;/);
+
+    // Audit EVERY rule and @media query in chrome.css and MapLayoutPopover.tsx for legacy overrides.
+    expect(chromeCss).not.toMatch(/position:\s*fixed/);
+    expect(chromeCss).not.toMatch(/right:\s*176px/);
+    expect(chromeCss).not.toMatch(/\.wn-map-layout-popover\s*\{[^}]*100vw/s);
+
+    const mediaBlocks = chromeCss.match(/@media\s*[^{]+\{[\s\S]*?\n\}/g) ?? [];
+    expect(mediaBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const block of mediaBlocks) {
+      expect(block, 'No @media block in chrome.css may override .wn-map-layout-popover').not.toMatch(
+        /\.wn-map-layout-popover/,
+      );
+    }
+
+    const popoverTsx = loadChromeFile('MapLayoutPopover.tsx');
+    expect(popoverTsx).not.toMatch(/position:\s*['"]?fixed/);
+    expect(popoverTsx).not.toMatch(/176px/);
+  });
+});
 
 describe('Module isolation boundary', () => {
   it('chrome source files contain zero imports from src/data/ or src/map/', () => {
