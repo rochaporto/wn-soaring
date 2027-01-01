@@ -232,7 +232,11 @@ export function InspectorDock({ registry, onExport, className }: InspectorDockPr
     if (inspectorView === 'split') {
       const explicitSplit = registry.getView('split');
       if (explicitSplit) {
-        return <div className="inspector-dock__single">{explicitSplit.render(viewProps)}</div>;
+        return (
+          <div className="inspector-dock__single" data-pane="split">
+            {explicitSplit.render(viewProps)}
+          </div>
+        );
       }
       return (
         <div
