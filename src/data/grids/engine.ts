@@ -1,6 +1,5 @@
 import type {
   EnsembleQuantiles,
-  EnsembleStat,
   GliderPolar,
   LayerGridRequest,
   ModelId,
@@ -21,6 +20,20 @@ import {
   SOARING_LAYERS,
 } from '../../domain/layers';
 import { GLIDER_POLARS } from '../../domain/units';
+import {
+  ALL_POLARS,
+  buildDailyPfdBundles,
+  buildEmptyStatBundle,
+  buildHourlyWstarHcritBundles,
+  buildHourlyXcBundles,
+  computeEmptyByteQuad,
+  pow0625,
+  type CachedStatBundle,
+  type DaySynopticGridCache,
+  type DaySynopticProfile,
+  type MemberPerturbations,
+  type QuantizedByteQuad,
+} from './batch';
 import {
   clamp,
   ellipseSpot,
@@ -72,53 +85,10 @@ export interface PointMetricsSample {
   readonly lcl_agl_m: readonly number[];
 }
 
-interface DaySynopticProfile {
-  readonly day: number;
-  readonly members: number;
-  readonly scale: number;
-  readonly sigmaSynoptic: number;
-  readonly windBaseMs: number;
-  readonly moistureBase: number;
-  readonly frontBaseLat: number;
-  readonly frontSlope: number;
-  readonly frontShiftDeg: number;
-  readonly hasFront: boolean;
-}
-
-interface MemberPerturbations {
-  readonly count: number;
-  readonly thermal: Float64Array;
-  readonly wind: Float64Array;
-  readonly moisture: Float64Array;
-  readonly frontPhase: Float64Array;
-}
-
-interface QuantizedByteQuad {
-  p10: number;
-  p50: number;
-  p90: number;
-  spread: number;
-}
-
-interface CachedStatBundle {
-  readonly p10: Uint8Array;
-  readonly p50: Uint8Array;
-  readonly p90: Uint8Array;
-  readonly spread: Uint8Array;
-  readonly maxByStat: Readonly<Record<EnsembleStat, number>>;
-}
-
-interface DaySynopticGridCache {
-  readonly baseCorridor: Float32Array;
-  readonly localUncertainty: Float32Array;
-  readonly windBase: Float32Array;
-}
-
 const VALID_LAYERS = new Set<string>(SOARING_LAYERS);
 const VALID_STATS = new Set<string>(['p10', 'p50', 'p90', 'spread']);
 const VALID_POLARS = new Set<string>(['club', '15m', '18m', 'open']);
 const VALID_SCENARIOS = new Set<string>(['populated', 'empty', 'loading', 'error', 'rbac']);
-const ALL_POLARS: readonly GliderPolar[] = ['club', '15m', '18m', 'open'];
 
 /**
  * Day-by-day synoptic profiles honoring OD-1:
@@ -188,7 +158,7 @@ const DAY_PROFILES: readonly DaySynopticProfile[] = [
   },
 ];
 
-const MAX_CACHE_ENTRIES = 128;
+const MAX_CACHE_ENTRIES = 160;
 const gridBundleCache = new Map<string, CachedStatBundle>();
 const daySynopticCache = new Map<string, DaySynopticGridCache>();
 const memberTableCache = new Map<string, MemberPerturbations>();
@@ -198,12 +168,20 @@ function getMemberPerturbations(day: number, stale: boolean): MemberPerturbation
   const existing = memberTableCache.get(key);
   if (existing) return existing;
 
-  const count = DAY_PROFILES[day].members;
+  const profile = DAY_PROFILES[day];
+  const count = profile.members;
   const thermal = new Float64Array(count);
   const wind = new Float64Array(count);
   const moisture = new Float64Array(count);
   const frontPhase = new Float64Array(count);
+  const frontPos = new Float64Array(count);
+  const windDelta = new Float64Array(count);
+  const moistureDelta = new Float64Array(count);
+  const odMoistFactor = new Float64Array(count);
   const staleSeed = stale ? 173 : 0;
+  const windMul = 1.2 + day * 0.85;
+  const moistMul = 1.6 + day * 0.75;
+  let minFrontPos = Number.POSITIVE_INFINITY;
 
   for (let m = 0; m < count; m++) {
     // Stratified rank-ordered thermal mode across [-1.35, +1.35] so 11m and 21m spans are realistic
@@ -221,9 +199,27 @@ function getMemberPerturbations(day: number, stale: boolean): MemberPerturbation
     // Frontal position phase shift across members
     const fNoise = hash2(m * 59 + 671, day * 131 + staleSeed) * 2 - 1;
     frontPhase[m] = clamp(0.65 * rankU + 0.55 * fNoise, -1.35, 1.35);
+
+    const fp = profile.frontBaseLat + frontPhase[m] * profile.frontShiftDeg;
+    frontPos[m] = fp;
+    if (fp < minFrontPos) minFrontPos = fp;
+    windDelta[m] = wind[m] * windMul;
+    moistureDelta[m] = moisture[m] * moistMul;
+    odMoistFactor[m] = clamp(0.68 + 0.24 * moisture[m], 0.25, 0.92);
   }
 
-  const table: MemberPerturbations = { count, thermal, wind, moisture, frontPhase };
+  const table: MemberPerturbations = {
+    count,
+    thermal,
+    wind,
+    moisture,
+    frontPhase,
+    frontPos,
+    windDelta,
+    moistureDelta,
+    odMoistFactor,
+    minFrontPos,
+  };
   memberTableCache.set(key, table);
   return table;
 }
@@ -300,13 +296,6 @@ function computePolarWindPenalty(windMs: number, glideVulnerability: number): nu
   );
 }
 
-/** Fast exact x^0.625 = x^(1/2) * x^(1/8) for MacCready climb-to-cruise scaling. */
-function pow0625(x: number): number {
-  if (x <= 0) return 0;
-  const s = Math.sqrt(x);
-  return s * Math.sqrt(Math.sqrt(s));
-}
-
 function computePolarLclPenalty(
   blDepthM: number,
   lclAglM: number,
@@ -337,37 +326,6 @@ function quantizeMemberBuffer(
   out.p50 = p50Byte;
   out.p90 = p90Byte;
   out.spread = p90Byte - p10Byte;
-}
-
-function computeEmptyByteQuad(
-  layer: SoaringLayer,
-  hsurfM: number,
-  out: QuantizedByteQuad,
-): void {
-  if (layer === 'wstar') {
-    // 0.10 / 0.15 / 0.20 m/s (all < 0.5 m/s cutoff; spread 0.10 < 0.25)
-    out.p10 = 2;
-    out.p50 = 3;
-    out.p90 = 4;
-    out.spread = 2;
-    return;
-  }
-  if (layer === 'hcrit') {
-    // Ensure decoded AGL is strictly < 300 m for p10, p50, and p90, and spread < 150 m
-    const p10Byte = encodeLayerValue('hcrit', hsurfM + 100, 'p10');
-    const p50Byte = encodeLayerValue('hcrit', hsurfM + 150, 'p50');
-    const p90Byte = encodeLayerValue('hcrit', hsurfM + 200, 'p90');
-    out.p10 = p10Byte;
-    out.p50 = p50Byte;
-    out.p90 = p90Byte;
-    out.spread = p90Byte - p10Byte;
-    return;
-  }
-  // pfd and xc are 0 (below 80 km / 40 km/h cutoffs)
-  out.p10 = 0;
-  out.p50 = 0;
-  out.p90 = 0;
-  out.spread = 0;
 }
 
 interface DailyCellWorkspace {
@@ -624,7 +582,9 @@ function quantizeMemberXcForPolar(
 }
 
 function putBundleCache(key: string, bundle: CachedStatBundle): void {
-  if (gridBundleCache.size >= MAX_CACHE_ENTRIES) {
+  if (gridBundleCache.has(key)) {
+    gridBundleCache.delete(key);
+  } else if (gridBundleCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = gridBundleCache.keys().next().value;
     if (oldestKey !== undefined) gridBundleCache.delete(oldestKey);
   }
@@ -644,104 +604,6 @@ function makeBundleKey(
   return `${layer}|${day}|${hourKey}|${polarKey}|${empty ? 1 : 0}|${stale ? 1 : 0}`;
 }
 
-interface MutableBundleAccumulator {
-  readonly p10: Uint8Array;
-  readonly p50: Uint8Array;
-  readonly p90: Uint8Array;
-  readonly spread: Uint8Array;
-  maxP10: number;
-  maxP50: number;
-  maxP90: number;
-  maxSpread: number;
-}
-
-function createAccumulator(n: number): MutableBundleAccumulator {
-  return {
-    p10: new Uint8Array(n),
-    p50: new Uint8Array(n),
-    p90: new Uint8Array(n),
-    spread: new Uint8Array(n),
-    maxP10: 0,
-    maxP50: 0,
-    maxP90: 0,
-    maxSpread: 0,
-  };
-}
-
-function recordQuad(acc: MutableBundleAccumulator, i: number, q: QuantizedByteQuad): void {
-  acc.p10[i] = q.p10;
-  acc.p50[i] = q.p50;
-  acc.p90[i] = q.p90;
-  acc.spread[i] = q.spread;
-  if (q.p10 > acc.maxP10) acc.maxP10 = q.p10;
-  if (q.p50 > acc.maxP50) acc.maxP50 = q.p50;
-  if (q.p90 > acc.maxP90) acc.maxP90 = q.p90;
-  if (q.spread > acc.maxSpread) acc.maxSpread = q.spread;
-}
-
-function finalizeAccumulator(layer: SoaringLayer, acc: MutableBundleAccumulator): CachedStatBundle {
-  return {
-    p10: acc.p10,
-    p50: acc.p50,
-    p90: acc.p90,
-    spread: acc.spread,
-    maxByStat: {
-      p10: decodeLayerValue(layer, acc.maxP10, 'p10'),
-      p50: decodeLayerValue(layer, acc.maxP50, 'p50'),
-      p90: decodeLayerValue(layer, acc.maxP90, 'p90'),
-      spread: decodeLayerValue(layer, acc.maxSpread, 'spread'),
-    },
-  };
-}
-
-function buildLayerStatBundle(
-  layer: SoaringLayer,
-  day: number,
-  hour: number,
-  polar: GliderPolar,
-  empty: boolean,
-  stale: boolean,
-): CachedStatBundle {
-  const geo = getStaticGeographyCache();
-  const n = geo.cellCount;
-  const quad: QuantizedByteQuad = { p10: 0, p50: 0, p90: 0, spread: 0 };
-  const acc = createAccumulator(n);
-
-  if (empty) {
-    for (let i = 0; i < n; i++) {
-      computeEmptyByteQuad(layer, geo.hsurf_m[i], quad);
-      recordQuad(acc, i, quad);
-    }
-    return finalizeAccumulator(layer, acc);
-  }
-
-  const syn = getDaySynopticCache(geo, day, stale);
-
-  if (layer === 'pfd') {
-    const ws = createDailyWorkspace();
-    for (let i = 0; i < n; i++) {
-      const count = evaluateDailyMemberBase(geo, syn, i, day, stale, ws);
-      quantizeDailyPfdForPolar(ws, count, polar, quad);
-      recordQuad(acc, i, quad);
-    }
-    return finalizeAccumulator('pfd', acc);
-  }
-
-  const ws = createHourlyWorkspace();
-  for (let i = 0; i < n; i++) {
-    const count = evaluateHourlyMemberPhysics(geo, syn, i, day, hour, stale, ws);
-    if (layer === 'wstar') {
-      quantizeMemberBuffer('wstar', ws.wstarBuf, count, quad);
-    } else if (layer === 'hcrit') {
-      quantizeMemberBuffer('hcrit', ws.hcritBuf, count, quad);
-    } else {
-      quantizeMemberXcForPolar(ws, count, geo.hsurf_m[i], polar, quad);
-    }
-    recordQuad(acc, i, quad);
-  }
-  return finalizeAccumulator(layer, acc);
-}
-
 function getOrComputeStatBundle(
   layer: SoaringLayer,
   day: number,
@@ -752,11 +614,43 @@ function getOrComputeStatBundle(
 ): CachedStatBundle {
   const key = makeBundleKey(layer, day, hour, polar, empty, stale);
   const cached = gridBundleCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    gridBundleCache.delete(key);
+    gridBundleCache.set(key, cached);
+    return cached;
+  }
 
-  const built = buildLayerStatBundle(layer, day, hour, polar, empty, stale);
-  putBundleCache(key, built);
-  return built;
+  const geo = getStaticGeographyCache();
+  if (empty) {
+    const built = buildEmptyStatBundle(geo, layer);
+    putBundleCache(key, built);
+    return built;
+  }
+
+  const syn = getDaySynopticCache(geo, day, stale);
+  const profile = DAY_PROFILES[day];
+  const members = getMemberPerturbations(day, stale);
+
+  if (layer === 'pfd') {
+    const bundles = buildDailyPfdBundles(geo, syn, profile, members);
+    for (const p of ALL_POLARS) {
+      putBundleCache(makeBundleKey('pfd', day, 14, p, false, stale), bundles[p]);
+    }
+    return bundles[polar];
+  }
+
+  if (layer === 'wstar' || layer === 'hcrit') {
+    const { wstar, hcrit } = buildHourlyWstarHcritBundles(geo, syn, profile, members, day, hour, stale);
+    putBundleCache(makeBundleKey('wstar', day, hour, '18m', false, stale), wstar);
+    putBundleCache(makeBundleKey('hcrit', day, hour, '18m', false, stale), hcrit);
+    return layer === 'wstar' ? wstar : hcrit;
+  }
+
+  const bundles = buildHourlyXcBundles(geo, syn, profile, members, day, hour, stale);
+  for (const p of ALL_POLARS) {
+    putBundleCache(makeBundleKey('xc', day, hour, p, false, stale), bundles[p]);
+  }
+  return bundles[polar];
 }
 
 /**
