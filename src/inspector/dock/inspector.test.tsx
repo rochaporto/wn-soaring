@@ -765,4 +765,191 @@ describe('InspectorDock & TopTherm MeteogramSvg', () => {
     expect(screen.getByTestId('probe-open').textContent).toBe('false');
     expect(screen.queryByRole('complementary', { name: /point analysis workbench/i })).toBeNull();
   });
+
+  it('wraps single views in .inspector-dock__single and split views in .inspector-dock__pane across Side and Bottom dock modes', async () => {
+    const registry = createInspectorViewRegistry([meteogramViewSpec, fakeSkewTViewSpec]);
+    const storage = createPreferencesStorage(makeMemoryStorage());
+
+    render(
+      <ForecastStoreProvider
+        client={makeFakeClient()}
+        env={DEFAULT_ENV}
+        storage={storage}
+        initialSearch="?pt=LSZS&hour=14&view=meteogram&dock=side"
+      >
+        <InspectorDock registry={registry} />
+      </ForecastStoreProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('kpi-pfd-value')).toBeTruthy();
+    });
+
+    const dock = screen.getByRole('complementary', { name: /point analysis workbench/i });
+    expect(dock.classList.contains('inspector-dock')).toBe(true);
+    expect(dock.getAttribute('data-dock')).toBe('side');
+
+    // Single Meteogram mode: wrapped in .inspector-dock__single, zero split panes.
+    let singleWrappers = dock.querySelectorAll('.inspector-dock__single');
+    expect(singleWrappers).toHaveLength(1);
+    expect(singleWrappers[0]!.getAttribute('data-pane')).toBe('meteogram');
+    expect(dock.querySelectorAll('.inspector-dock__pane')).toHaveLength(0);
+
+    // Switch to Single Skew-T mode: still wrapped in .inspector-dock__single.
+    fireEvent.click(screen.getByRole('tab', { name: 'Skew-T' }));
+    singleWrappers = dock.querySelectorAll('.inspector-dock__single');
+    expect(singleWrappers).toHaveLength(1);
+    expect(singleWrappers[0]!.getAttribute('data-pane')).toBe('skewt');
+    expect(dock.querySelectorAll('.inspector-dock__pane')).toHaveLength(0);
+
+    // Switch to Split mode in Side dock: two .inspector-dock__pane containers inside .inspector-dock__split.
+    fireEvent.click(screen.getByRole('tab', { name: 'Split' }));
+    expect(dock.querySelectorAll('.inspector-dock__single')).toHaveLength(0);
+    const panes = dock.querySelectorAll('.inspector-dock__split > .inspector-dock__pane');
+    expect(panes).toHaveLength(2);
+    expect(panes[0]!.getAttribute('data-pane')).toBe('meteogram');
+    expect(panes[1]!.getAttribute('data-pane')).toBe('skewt');
+
+    // Switch to Bottom dock mode: data-dock updates to "bottom" and split panes stay wrapped.
+    fireEvent.click(screen.getByRole('button', { name: 'Bottom' }));
+    expect(dock.getAttribute('data-dock')).toBe('bottom');
+    expect(dock.querySelectorAll('.inspector-dock__split > .inspector-dock__pane')).toHaveLength(2);
+
+    // Switch back to Meteogram in Bottom dock mode: wrapped in .inspector-dock__single.
+    fireEvent.click(screen.getByRole('tab', { name: 'Meteogram' }));
+    singleWrappers = dock.querySelectorAll('.inspector-dock__single');
+    expect(singleWrappers).toHaveLength(1);
+    expect(singleWrappers[0]!.getAttribute('data-pane')).toBe('meteogram');
+    expect(dock.querySelectorAll('.inspector-dock__pane')).toHaveLength(0);
+
+    // Explicit custom Split view spec also renders inside .inspector-dock__single with data-pane="split".
+    cleanup();
+    const customSplitSpec: InspectorViewSpec = {
+      id: 'split',
+      label: 'Split',
+      description: 'Custom split view',
+      supportsHourScrub: true,
+      render: () => <div data-testid="custom-split-view">Custom Split</div>,
+    };
+    const customRegistry = createInspectorViewRegistry([
+      meteogramViewSpec,
+      fakeSkewTViewSpec,
+      customSplitSpec,
+    ]);
+    render(
+      <ForecastStoreProvider
+        client={makeFakeClient()}
+        env={DEFAULT_ENV}
+        storage={createPreferencesStorage(makeMemoryStorage())}
+        initialSearch="?pt=LSZS&hour=14&view=split&dock=side"
+      >
+        <InspectorDock registry={customRegistry} />
+      </ForecastStoreProvider>,
+    );
+    const customDock = screen.getByRole('complementary', { name: /point analysis workbench/i });
+    const customSingle = customDock.querySelectorAll('.inspector-dock__single');
+    expect(customSingle).toHaveLength(1);
+    expect(customSingle[0]!.getAttribute('data-pane')).toBe('split');
+    expect(screen.getByTestId('custom-split-view')).toBeTruthy();
+  });
+
+  it('declares scoped inline-size container queries (OD-3, Replan Collision #2) and Bottom dock height chain (OD-5) in inspectorDock.css', () => {
+    const rawCss = readRepoFile('src/inspector/dock/inspectorDock.css');
+    const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '');
+
+    // 1. Named inline-size container on .inspector-dock root (preserving overflow: visible).
+    const dockRule = css.match(/(?:^|\n)\.inspector-dock\s*\{([^}]*)\}/);
+    expect(dockRule, 'expected .inspector-dock rule').not.toBeNull();
+    expect(dockRule![1]).toMatch(/container-name:\s*inspector-dock\s*;/);
+    expect(dockRule![1]).toMatch(/container-type:\s*inline-size\s*;/);
+    expect(dockRule![1]).toMatch(/overflow:\s*visible\s*;/);
+
+    // 2. Named @container inspector-dock (min-width: 720px) switches Side Split to 2 columns.
+    const wideSplitContainer = css.match(
+      /@container\s+inspector-dock\s*\(\s*min-width:\s*720px\s*\)\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(
+      wideSplitContainer,
+      'expected @container inspector-dock (min-width: 720px) block',
+    ).not.toBeNull();
+    const wideSideSplitRule = wideSplitContainer![1]!.match(
+      /\.inspector-dock\[data-dock="side"\]\s+\.inspector-dock__split\s*\{([^}]*)\}/,
+    );
+    expect(
+      wideSideSplitRule,
+      'expected .inspector-dock[data-dock="side"] .inspector-dock__split inside @container',
+    ).not.toBeNull();
+    expect(wideSideSplitRule![1]).toMatch(/display:\s*grid\s*;/);
+    expect(wideSideSplitRule![1]).toMatch(
+      /grid-template-columns:\s*repeat\(\s*2\s*,\s*minmax\(\s*0\s*,\s*1fr\s*\)\s*\)\s*;/,
+    );
+    expect(wideSideSplitRule![1]).toMatch(/gap:\s*(?:12px|var\(--space-3,\s*12px\))\s*;/);
+    expect(wideSideSplitRule![1]).toMatch(/align-items:\s*start\s*;/);
+
+    // 3. Per-pane unnamed inline-size containers on BOTH .inspector-dock__pane and .inspector-dock__single
+    // so meteogram.css unnamed @container (min-width: 580px) measures each pane independently.
+    const singleRule = css.match(/(?:^|\n)\.inspector-dock__single\s*\{([^}]*)\}/);
+    expect(singleRule, 'expected .inspector-dock__single rule').not.toBeNull();
+    expect(singleRule![1]).toMatch(/container-type:\s*inline-size\s*;/);
+    expect(singleRule![1]).toMatch(/min-width:\s*0\s*;/);
+    expect(singleRule![1]).toMatch(/width:\s*100%\s*;/);
+    expect(singleRule![1]).not.toMatch(/container-name:/);
+
+    const paneRule = css.match(/(?:^|\n)\.inspector-dock__pane\s*\{([^}]*)\}/);
+    expect(paneRule, 'expected .inspector-dock__pane rule').not.toBeNull();
+    expect(paneRule![1]).toMatch(/container-type:\s*inline-size\s*;/);
+    expect(paneRule![1]).toMatch(/min-width:\s*0\s*;/);
+    expect(paneRule![1]).toMatch(/width:\s*100%\s*;/);
+    expect(paneRule![1]).not.toMatch(/container-name:/);
+
+    // 4. Height-bounded flex chain under .inspector-dock[data-dock="bottom"] (OD-5).
+    const bottomDockRule = css.match(/(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s*\{([^}]*)\}/);
+    expect(bottomDockRule, 'expected .inspector-dock[data-dock="bottom"] rule').not.toBeNull();
+    expect(bottomDockRule![1]).toMatch(/height:\s*var\(--dock-height(?:,\s*320px)?\)\s*;/);
+    expect(bottomDockRule![1]).toMatch(/min-height:\s*0\s*;/);
+    expect(bottomDockRule![1]).toMatch(/display:\s*flex\s*;/);
+    expect(bottomDockRule![1]).toMatch(/flex-direction:\s*column\s*;/);
+
+    const bottomBodyRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__body\s*\{([^}]*)\}/,
+    );
+    expect(bottomBodyRule, 'expected bottom dock body rule').not.toBeNull();
+    expect(bottomBodyRule![1]).toMatch(/flex:\s*1\s+1\s+0\s*;/);
+    expect(bottomBodyRule![1]).toMatch(/min-height:\s*0\s*;/);
+    expect(bottomBodyRule![1]).toMatch(/display:\s*flex\s*;/);
+    expect(bottomBodyRule![1]).toMatch(/flex-direction:\s*column\s*;/);
+
+    const bottomSingleRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__single\s*\{([^}]*)\}/,
+    );
+    expect(bottomSingleRule, 'expected bottom dock single rule').not.toBeNull();
+    expect(bottomSingleRule![1]).toMatch(/flex:\s*1\s+1\s+0\s*;/);
+    expect(bottomSingleRule![1]).toMatch(/min-height:\s*0\s*;/);
+
+    const bottomSplitRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__split\s*\{([^}]*)\}/,
+    );
+    expect(bottomSplitRule, 'expected bottom dock split height-chain rule').not.toBeNull();
+    expect(bottomSplitRule![1]).toMatch(/flex:\s*1\s+1\s+0\s*;/);
+    expect(bottomSplitRule![1]).toMatch(/min-height:\s*0\s*;/);
+    expect(bottomSplitRule![1]).toMatch(/grid-template-rows:\s*minmax\(\s*0\s*,\s*1fr\s*\)\s*;/);
+    expect(bottomSplitRule![1]).toMatch(/align-items:\s*stretch\s*;/);
+
+    const bottomPaneRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__pane\s*\{([^}]*)\}/,
+    );
+    expect(bottomPaneRule, 'expected bottom dock pane height-chain rule').not.toBeNull();
+    expect(bottomPaneRule![1]).toMatch(/flex:\s*1\s+1\s+0\s*;/);
+    expect(bottomPaneRule![1]).toMatch(/min-height:\s*0\s*;/);
+    expect(bottomPaneRule![1]).toMatch(/height:\s*100%\s*;/);
+
+    // 5. Mobile <= 720px media query follows @container and prevents side split 2-col or flex: 1 1 0 collapse.
+    const containerIdx = css.indexOf('@container inspector-dock (min-width: 720px)');
+    const mobileIdx = css.indexOf('@media (max-width: 720px)');
+    expect(containerIdx).toBeGreaterThan(-1);
+    expect(mobileIdx).toBeGreaterThan(containerIdx);
+    const mobileSection = css.slice(mobileIdx);
+    expect(mobileSection).toMatch(/\.inspector-dock\[data-dock="side"\]\s+\.inspector-dock__split/);
+    expect(mobileSection).toMatch(/flex:\s*0\s+1\s+auto\s*;/);
+  });
 });
