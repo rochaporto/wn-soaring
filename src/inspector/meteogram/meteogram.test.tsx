@@ -19,6 +19,29 @@ import {
 } from '../../domain/units';
 import { buildMeteogramKpis, MeteogramSvg, meteogramViewSpec } from './MeteogramSvg';
 
+interface NodeFsLike {
+  readFileSync(path: string, encoding: 'utf8'): string;
+}
+
+interface NodePathLike {
+  resolve(...segments: string[]): string;
+}
+
+interface NodeProcessLike {
+  cwd(): string;
+  getBuiltinModule(id: string): unknown;
+}
+
+function readMeteogramFile(filename: string): string {
+  const proc = (globalThis as { process?: NodeProcessLike }).process;
+  const fs = proc?.getBuiltinModule('node:fs') as NodeFsLike | undefined;
+  const path = proc?.getBuiltinModule('node:path') as NodePathLike | undefined;
+  if (!proc || !fs || !path) {
+    throw new Error('Node builtin fs/path unavailable in test runtime');
+  }
+  return fs.readFileSync(path.resolve(proc.cwd(), 'src/inspector/meteogram', filename), 'utf8');
+}
+
 function makeAnalysis(overrides: Partial<PointAnalysisResponse> = {}): PointAnalysisResponse {
   const samedan = CANONICAL_AIRFIELDS[0]!;
   const hours = [...DAYLIGHT_HOURS];
@@ -248,5 +271,86 @@ describe('meteogramViewSpec & MeteogramSvg', () => {
     expect(document.activeElement).toBe(screen.getByTestId('meteogram-hour-col-8'));
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
     expect(screen.getByTestId('meteogram-svg').getAttribute('data-active-hour')).toBe('8');
+  });
+
+  it('renders fluid SVG with preserveAspectRatio="xMidYMid meet" and zero legacy height caps across side and bottom docks', () => {
+    const analysis = makeAnalysis();
+    const { rerender } = render(
+      <MeteogramSvg
+        analysis={analysis}
+        loading={false}
+        error={null}
+        day={0}
+        hour={14}
+        polar="18m"
+        stat="p50"
+        units="metric"
+        theme="light"
+        dockMode="side"
+      />,
+    );
+
+    const sideSvg = screen.getByTestId('meteogram-svg');
+    expect(sideSvg.getAttribute('viewBox')).toBe('0 0 360 204');
+    expect(sideSvg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+    expect(sideSvg.getAttribute('style')).toBeNull();
+
+    rerender(
+      <MeteogramSvg
+        analysis={analysis}
+        loading={false}
+        error={null}
+        day={0}
+        hour={14}
+        polar="18m"
+        stat="p50"
+        units="metric"
+        theme="dark"
+        dockMode="bottom"
+      />,
+    );
+
+    const bottomSvg = screen.getByTestId('meteogram-svg');
+    expect(bottomSvg.getAttribute('viewBox')).toBe('0 0 360 204');
+    expect(bottomSvg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+    expect(bottomSvg.getAttribute('style')).toBeNull();
+  });
+
+  it('enforces fluid Side-dock aspect ratio, Bottom-dock height-bounded flex scaling, and pane-scoped @container 4-column KPI reflow in meteogram.css', () => {
+    const css = readMeteogramFile('meteogram.css');
+
+    // Zero legacy hardcoded height caps (198px, 156px, 320px, 260px)
+    expect(css).not.toMatch(/\bheight:\s*198px\b/);
+    expect(css).not.toMatch(/\bheight:\s*156px\b/);
+    expect(css).not.toMatch(/\b(?:max-)?height:\s*(?:320|260)px\b/);
+
+    // Fluid Side-dock SVG scaling matching live viewBox (360 / 204)
+    expect(css).toMatch(
+      /\.meteogram-svg\s*\{[^}]*width:\s*100%;[^}]*height:\s*auto;[^}]*aspect-ratio:\s*360\s*\/\s*204;[^}]*max-height:\s*min\(62vh,\s*520px\);[^}]*display:\s*block;/s,
+    );
+
+    // Bottom-dock flex-fill container and height-bounded SVG rules keyed on .inspector-dock[data-dock="bottom"]
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-view[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
+    );
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
+    );
+    expect(css).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-svg[^{]*\{[^}]*min-height:\s*0;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+    );
+    expect(css).not.toMatch(/min-height:\s*(?:min-content|120px)\b/);
+
+    // Default 2-column KPI grid without container-type on .meteogram-kpis itself
+    const kpiRuleMatch = css.match(/\.meteogram-kpis\s*\{([^}]*)\}/);
+    expect(kpiRuleMatch).not.toBeNull();
+    expect(kpiRuleMatch![1]).toMatch(/grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(kpiRuleMatch![1]).not.toMatch(/container-type/);
+
+    // Unnamed pane-scoped @container (min-width: 580px) promotes KPIs to 4 columns (never named inspector-dock)
+    expect(css).not.toMatch(/@container\s+inspector-dock/);
+    expect(css).toMatch(
+      /@container\s*\(\s*min-width:\s*580px\s*\)\s*\{\s*\.meteogram-kpis\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/s,
+    );
   });
 });

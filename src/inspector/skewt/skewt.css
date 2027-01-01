@@ -1,0 +1,216 @@
+/* Skew-T Log-P Sounding & 4-KPI Grid (Light/Dark WCAG AA token-backed) */
+
+.skewt-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: var(--fg-primary);
+}
+
+.skewt-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+/* Pane-scoped KPI reflow: measures enclosing .inspector-dock__pane / .inspector-dock__single */
+@container (min-width: 580px) {
+  .skewt-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.inspector-dock[data-dock="bottom"] .skewt-kpis,
+.skewt-view[data-dock="bottom"] .skewt-kpis {
+  gap: 6px;
+}
+
+.skewt-kpi {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md, 8px);
+  padding: 7px 9px;
+  min-width: 0;
+}
+
+.inspector-dock[data-dock="bottom"] .skewt-kpi,
+.skewt-view[data-dock="bottom"] .skewt-kpi {
+  padding: 5px 7px;
+}
+
+.skewt-kpi__label {
+  display: block;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+.skewt-kpi__value {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+  color: var(--fg-primary);
+}
+
+.inspector-dock[data-dock="bottom"] .skewt-kpi__value,
+.skewt-view[data-dock="bottom"] .skewt-kpi__value {
+  font-size: 13px;
+}
+
+.skewt-kpi__sub {
+  display: block;
+  font-size: 10px;
+  color: var(--fg-muted);
+  margin-top: 1px;
+}
+
+.skewt-chart-card {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md, 8px);
+  padding: 10px;
+  background: var(--surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.skewt-chart-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  flex-shrink: 0;
+}
+
+.skewt-chart-unit {
+  color: var(--fg-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Fluid Side-dock SVG scaling matching live viewBox (388 x 286) */
+.skewt-svg {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 388 / 286;
+  max-height: min(72vh, 680px);
+  display: block;
+  user-select: none;
+}
+
+/* Height-bounded Bottom-dock flex-fill scaling (zero vertical overflow, zero clipped labels) */
+.inspector-dock[data-dock="bottom"] .skewt-view,
+.skewt-view[data-dock="bottom"] {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  gap: 6px;
+}
+
+.inspector-dock[data-dock="bottom"] .skewt-chart-card,
+.skewt-view[data-dock="bottom"] .skewt-chart-card {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 6px 8px;
+  gap: 4px;
+}
+
+.inspector-dock[data-dock="bottom"] .skewt-svg,
+.skewt-view[data-dock="bottom"] .skewt-svg {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  aspect-ratio: auto;
+}
+
+.skewt-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.skewt-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.skewt-legend__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.skewt-state {
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md, 8px);
+  padding: 16px 14px;
+  color: var(--fg-primary);
+  font-size: var(--text-sm, 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.skewt-state__message {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+.skewt-state[data-skewt-state="error"] .skewt-state__message {
+  color: var(--danger-fg);
+}
+
+.skewt-retry-btn {
+  padding: 4px 10px;
+  min-height: var(--control-min-height, 28px);
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+  color: var(--fg-primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.skewt-retry-btn:hover {
+  background: var(--surface-hover);
+}
+
+@media (max-width: 720px) {
+  .inspector-dock[data-dock="bottom"] .skewt-view,
+  .skewt-view[data-dock="bottom"] {
+    flex: 0 0 auto;
+    height: auto;
+  }
+
+  .inspector-dock[data-dock="bottom"] .skewt-chart-card,
+  .skewt-view[data-dock="bottom"] .skewt-chart-card {
+    flex: 0 0 auto;
+  }
+
+  .inspector-dock[data-dock="bottom"] .skewt-svg,
+  .skewt-view[data-dock="bottom"] .skewt-svg {
+    flex: 0 0 auto;
+    min-height: 0;
+    height: auto;
+    aspect-ratio: 388 / 286;
+    max-height: min(72vh, 680px);
+  }
+}

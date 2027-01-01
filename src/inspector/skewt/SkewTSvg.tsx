@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type ReactElement } from 'react';
+import { useId, type ReactElement } from 'react';
 import type { SkewTProfile, ThemeMode, UnitSystem } from '../../contracts/forecast';
 import type { InspectorViewProps, InspectorViewSpec } from '../../contracts/inspector';
 import {
@@ -25,12 +25,10 @@ import {
   selectWindBarbLevels,
   SKEWT_GRID_LINES,
 } from './skewtMath';
+import './skewt.css';
 
 interface SkewTThemePalette {
   readonly plotBg: string;
-  readonly cardBg: string;
-  readonly subtleBg: string;
-  readonly border: string;
   readonly fg: string;
   readonly muted: string;
   readonly grid: string;
@@ -48,9 +46,6 @@ interface SkewTThemePalette {
 const SKEWT_THEMES: Readonly<Record<ThemeMode, SkewTThemePalette>> = {
   light: {
     plotBg: '#f8fafc',
-    cardBg: 'var(--surface-card, #ffffff)',
-    subtleBg: 'var(--surface-subtle, #eaeef4)',
-    border: 'var(--border-default, #cbd5e1)',
     fg: '#0f172a',
     muted: '#475569',
     grid: '#cbd5e1',
@@ -66,9 +61,6 @@ const SKEWT_THEMES: Readonly<Record<ThemeMode, SkewTThemePalette>> = {
   },
   dark: {
     plotBg: '#0f172a',
-    cardBg: 'var(--surface-card, #111827)',
-    subtleBg: 'var(--surface-subtle, #162033)',
-    border: 'var(--border-default, #293548)',
     fg: '#f1f5f9',
     muted: '#94a3b8',
     grid: '#293548',
@@ -117,46 +109,18 @@ function renderStatusBox(
   message: string,
   options?: { readonly role?: 'status' | 'alert'; readonly onRetry?: () => void },
 ): ReactElement {
-  const palette = SKEWT_THEMES[theme];
-  const boxStyle: CSSProperties = {
-    background: palette.cardBg,
-    border: `1px solid ${palette.border}`,
-    borderRadius: 'var(--radius-md, 8px)',
-    padding: '16px 14px',
-    color: palette.fg,
-    fontSize: 'var(--text-sm, 12px)',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-    alignItems: 'flex-start',
-  };
-
   return (
     <section
+      className="skewt-state"
       data-skewt-view="true"
       data-skewt-state={state}
       data-theme={theme}
       role={options?.role}
       aria-label="Skew-T Log-P Sounding"
-      style={boxStyle}
     >
-      <p style={{ margin: 0, color: state === 'error' ? palette.temp : palette.muted }}>
-        {message}
-      </p>
+      <p className="skewt-state__message">{message}</p>
       {state === 'error' && options?.onRetry ? (
-        <button
-          type="button"
-          onClick={options.onRetry}
-          style={{
-            padding: '4px 10px',
-            borderRadius: 'var(--radius-sm, 6px)',
-            border: `1px solid ${palette.border}`,
-            background: palette.subtleBg,
-            color: palette.fg,
-            cursor: 'pointer',
-            fontWeight: 600,
-          }}
-        >
+        <button type="button" className="skewt-retry-btn" onClick={options.onRetry}>
           Retry
         </button>
       ) : null}
@@ -294,130 +258,71 @@ export function SkewTSvg(props: InspectorViewProps): ReactElement {
     ? clampCoord(yZero + 2, geom.top + 2, geom.bottom - 14)
     : clampCoord(yZero - 13, geom.top + 2, geom.bottom - 14);
 
-  const kpiGridStyle: CSSProperties = {
-    display: 'grid',
-    gridTemplateColumns: dockMode === 'bottom' ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
-    gap: '7px',
-  };
-
-  const kpiBoxStyle: CSSProperties = {
-    background: palette.subtleBg,
-    border: `1px solid ${palette.border}`,
-    borderRadius: 'var(--radius-md, 8px)',
-    padding: '7px 9px',
-    minWidth: 0,
-  };
-
-  const kpiLabelStyle: CSSProperties = {
-    display: 'block',
-    fontSize: '10.5px',
-    color: palette.muted,
-  };
-
-  const kpiValStyle: CSSProperties = {
-    display: 'block',
-    fontSize: '14px',
-    fontWeight: 700,
-    fontVariantNumeric: 'tabular-nums',
-    marginTop: '2px',
-    color: palette.fg,
-  };
-
-  const kpiNoteStyle: CSSProperties = {
-    display: 'block',
-    fontSize: '10px',
-    color: palette.muted,
-    marginTop: '1px',
-  };
-
   const hcritPillW = pillWidthForText(hcritLabel, plotW - 8);
   const lclPillW = pillWidthForText(lclLabel, 110);
   const zeroPillW = pillWidthForText(zeroLabel, 100);
 
   return (
     <section
+      className="skewt-view"
       data-skewt-view="true"
       data-skewt-state="populated"
       data-theme={theme}
       data-units={units}
       data-dock={dockMode}
       aria-label="Skew-T Log-P Sounding"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        minWidth: 0,
-        color: palette.fg,
-      }}
     >
-      <div style={kpiGridStyle}>
-        <div style={kpiBoxStyle}>
-          <span style={kpiLabelStyle}>Surface T / Td</span>
-          <span style={kpiValStyle}>
+      <div className="skewt-kpis">
+        <div className="skewt-kpi">
+          <span className="skewt-kpi__label">Surface T / Td</span>
+          <span className="skewt-kpi__value">
             {formatTemperature(envCurves.tSurfC)} / {formatTemperature(envCurves.tdSurfC)}
           </span>
-          <span style={kpiNoteStyle}>
+          <span className="skewt-kpi__sub">
             Spread {spreadC.toFixed(1)}°C · {isWeak ? 'stable BL' : isBlue ? 'dry BL' : 'Cu potential'}
           </span>
         </div>
 
-        <div style={kpiBoxStyle}>
-          <span style={kpiLabelStyle}>Cu Cloudbase (LCL)</span>
-          <span style={kpiValStyle}>{formatAltitude(lclM, units)}</span>
-          <span style={kpiNoteStyle}>
+        <div className="skewt-kpi">
+          <span className="skewt-kpi__label">Cu Cloudbase (LCL)</span>
+          <span className="skewt-kpi__value">{formatAltitude(lclM, units)}</span>
+          <span className="skewt-kpi__sub">
             {formatAltitude(lclAglM, units)} AGL · {isBlue ? 'Blue thermals below LCL' : 'Fair-weather Cu base'}
           </span>
         </div>
 
-        <div style={kpiBoxStyle}>
-          <span style={kpiLabelStyle}>Thermal top (Hcrit)</span>
-          <span style={kpiValStyle}>{formatAltitude(hcritMslM, units)} MSL</span>
-          <span style={kpiNoteStyle}>
+        <div className="skewt-kpi">
+          <span className="skewt-kpi__label">Thermal top (Hcrit)</span>
+          <span className="skewt-kpi__value">{formatAltitude(hcritMslM, units)} MSL</span>
+          <span className="skewt-kpi__sub">
             {formatAltitude(hcritAglM, units)} AGL · {hour < 10 ? 'Morning inversion' : 'Capping inversion'}
           </span>
         </div>
 
-        <div style={kpiBoxStyle}>
-          <span style={kpiLabelStyle}>0°C Freezing level</span>
-          <span style={kpiValStyle}>{formatAltitude(zeroLvlM, units)}</span>
-          <span style={kpiNoteStyle}>
+        <div className="skewt-kpi">
+          <span className="skewt-kpi__label">0°C Freezing level</span>
+          <span className="skewt-kpi__value">{formatAltitude(zeroLvlM, units)}</span>
+          <span className="skewt-kpi__sub">
             BL wind {formatWindSpeed(blWindMs, units)} {blWindDir}
           </span>
         </div>
       </div>
 
-      <div
-        style={{
-          border: `1px solid ${palette.border}`,
-          borderRadius: 'var(--radius-md, 8px)',
-          padding: '10px',
-          background: palette.cardBg,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            fontSize: '11.5px',
-            fontWeight: 600,
-            marginBottom: '6px',
-          }}
-        >
+      <div className="skewt-chart-card">
+        <div className="skewt-chart-hdr">
           <span>Skew-T Log-P sounding · {hourLabel} CEST</span>
-          <span style={{ color: palette.muted, fontWeight: 500 }}>{unitHint}</span>
+          <span className="skewt-chart-unit">{unitHint}</span>
         </div>
 
         <svg
+          className="skewt-svg"
           data-skewt-svg="true"
           data-theme={theme}
           data-units={units}
           viewBox={`0 0 ${geom.viewWidth} ${geom.viewHeight}`}
-          width="100%"
+          preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={svgAriaLabel}
-          style={{ display: 'block', height: 'auto', maxHeight: dockMode === 'bottom' ? '260px' : '320px' }}
         >
           <title>{svgTitle}</title>
           <defs>
@@ -856,74 +761,36 @@ export function SkewTSvg(props: InspectorViewProps): ReactElement {
           </g>
         </svg>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-            fontSize: '10px',
-            color: palette.muted,
-            marginTop: '6px',
-          }}
-        >
-          <span>
+        <div className="skewt-legend">
+          <span className="skewt-legend__item">
             <i
               aria-hidden="true"
-              style={{
-                display: 'inline-block',
-                width: '10px',
-                height: '3px',
-                borderRadius: '2px',
-                marginRight: '4px',
-                verticalAlign: 'middle',
-                background: palette.temp,
-              }}
+              className="skewt-legend__swatch"
+              style={{ background: palette.temp }}
             />
             Temp (T)
           </span>
-          <span>
+          <span className="skewt-legend__item">
             <i
               aria-hidden="true"
-              style={{
-                display: 'inline-block',
-                width: '10px',
-                height: '3px',
-                borderRadius: '2px',
-                marginRight: '4px',
-                verticalAlign: 'middle',
-                background: palette.td,
-              }}
+              className="skewt-legend__swatch"
+              style={{ background: palette.td }}
             />
             Dewpoint (Td)
           </span>
-          <span>
+          <span className="skewt-legend__item">
             <i
               aria-hidden="true"
-              style={{
-                display: 'inline-block',
-                width: '10px',
-                height: '3px',
-                borderRadius: '2px',
-                marginRight: '4px',
-                verticalAlign: 'middle',
-                background: palette.parcel,
-              }}
+              className="skewt-legend__swatch"
+              style={{ background: palette.parcel }}
             />
             Thermal parcel
           </span>
-          <span>
+          <span className="skewt-legend__item">
             <i
               aria-hidden="true"
-              style={{
-                display: 'inline-block',
-                width: '10px',
-                height: '3px',
-                borderRadius: '2px',
-                marginRight: '4px',
-                verticalAlign: 'middle',
-                background: palette.zero,
-              }}
+              className="skewt-legend__swatch"
+              style={{ background: palette.zero }}
             />
             0°C isotherm
           </span>
