@@ -1309,7 +1309,7 @@ describe('paneLayout (WF-4 clamping contract, breakpoint defaults, live bounds)'
       MAP_MIN_HEIGHT_PX: 260,
       SIDE_DOCK_MIN_PX: 320,
       SIDE_DOCK_MAX_RATIO: 0.65,
-      BOTTOM_DOCK_MIN_PX: 220,
+      BOTTOM_DOCK_MIN_PX: 280,
       BOTTOM_DOCK_MAX_RATIO: 0.6,
       NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX: 900,
       RAIL_EXPAND_PILL_BOX: { left: 12, top: 12, width: 108, height: 32, gapBelowPx: 10 },
@@ -1441,7 +1441,7 @@ describe('paneLayout (WF-4 clamping contract, breakpoint defaults, live bounds)'
       }),
     ).toMatchObject({ railAutoCollapsed: false, effectiveRailCollapsed: false, railWidthPx: 321, mapWidthPx: 400, railBounds: { min: 180, max: 321 } });
 
-    // Bottom dock: no rail auto-collapse at 721px, 60% ratio cap, and map floor priority below 480px.
+    // Bottom dock: no rail auto-collapse at 721px, 60% ratio cap, 280px floor, and map floor priority below 540px.
     const maxB752 = Math.floor(752 * 0.6);
     expect(
       computeEffectivePaneLayout({
@@ -1450,15 +1450,28 @@ describe('paneLayout (WF-4 clamping contract, breakpoint defaults, live bounds)'
       }),
     ).toMatchObject({
       isMobile: false, railAutoCollapsed: false, effectiveRailCollapsed: false,
-      railWidthPx: 260, mapWidthPx: 461, bottomDockBounds: { min: 220, max: maxB752 },
+      railWidthPx: 260, mapWidthPx: 461, bottomDockBounds: { min: 280, max: maxB752 },
       bottomDockHeightPx: maxB752, mapHeightPx: 752 - maxB752, isClamped: true,
     });
+    // Values below 280px clamp up to BOTTOM_DOCK_MIN_PX (280); exact 280px is accepted unclamped within 640px shell floor (592px workspace).
     expect(
       computeEffectivePaneLayout({
-        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 480,
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 752,
+        inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 220,
+      }),
+    ).toMatchObject({ bottomDockBounds: { min: 280, max: maxB752 }, bottomDockHeightPx: 280, mapHeightPx: 752 - 280, isClamped: true });
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 592,
+        inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 280,
+      }),
+    ).toMatchObject({ bottomDockBounds: { min: 280, max: 332 }, bottomDockHeightPx: 280, mapHeightPx: 312, isClamped: false });
+    expect(
+      computeEffectivePaneLayout({
+        viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 540,
         inspectorOpen: true, inspectorDock: 'bottom', bottomDockHeightPx: 300,
       }),
-    ).toMatchObject({ bottomDockBounds: { min: 220, max: 220 }, bottomDockHeightPx: 220, mapHeightPx: 260 });
+    ).toMatchObject({ bottomDockBounds: { min: 280, max: 280 }, bottomDockHeightPx: 280, mapHeightPx: 260 });
     expect(
       computeEffectivePaneLayout({
         viewportWidth: 1280, workspaceWidth: 1280, workspaceHeight: 420,
@@ -1479,16 +1492,17 @@ describe('paneLayout (WF-4 clamping contract, breakpoint defaults, live bounds)'
 describe('WF-4 storage sanitization (StoredPreferences sanity bounds & corruption safety)', () => {
   it('accepts exact integer sanity bounds, discards invalid values/types, and works under blocked storage', () => {
     const validMin: StoredPreferences = sanitizePreferences({
-      ...DEFAULT_PREFERENCES, railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 220, railCollapsed: false,
+      ...DEFAULT_PREFERENCES, railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 280, railCollapsed: false,
     });
     const validMax: StoredPreferences = sanitizePreferences({
       ...DEFAULT_PREFERENCES, railWidthPx: 340, sideDockWidthPx: 4096, bottomDockHeightPx: 2400, railCollapsed: true,
     });
-    expect(validMin).toMatchObject({ railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 220, railCollapsed: false });
+    expect(validMin).toMatchObject({ railWidthPx: 180, sideDockWidthPx: 320, bottomDockHeightPx: 280, railCollapsed: false });
     expect(validMax).toMatchObject({ railWidthPx: 340, sideDockWidthPx: 4096, bottomDockHeightPx: 2400, railCollapsed: true });
 
     const invalidCases: ReadonlyArray<Record<string, unknown>> = [
-      { railWidthPx: 179, sideDockWidthPx: 319, bottomDockHeightPx: 219, railCollapsed: 'true' },
+      { railWidthPx: 179, sideDockWidthPx: 319, bottomDockHeightPx: 279, railCollapsed: 'true' },
+      { railWidthPx: 179, sideDockWidthPx: 319, bottomDockHeightPx: 220, railCollapsed: 'false' },
       { railWidthPx: 341, sideDockWidthPx: 4097, bottomDockHeightPx: 2401, railCollapsed: 1 },
       { railWidthPx: 240.5, sideDockWidthPx: 400.1, bottomDockHeightPx: 300.9, railCollapsed: 0 },
       { railWidthPx: Number.NaN, sideDockWidthPx: Number.POSITIVE_INFINITY, bottomDockHeightPx: Number.NEGATIVE_INFINITY, railCollapsed: null },
@@ -1543,9 +1557,17 @@ describe('WF-4 CSS tokens & workspace layout guarantees (tokens.css)', () => {
     const lightVars = extractBlockVars(tokensCssRaw, /:root,\s*\n?\[data-theme="light"\]\s*\{([^}]+)\}/);
     const darkVars = extractBlockVars(tokensCssRaw, /\[data-theme="dark"\]\s*\{([^}]+)\}/);
 
-    expect(Number(rootVars['--z-splitter'])).toBeGreaterThan(Number(rootVars['--z-rail']));
-    expect(Number(rootVars['--z-splitter'])).toBeLessThan(Number(rootVars['--z-inspector']));
+    expect(Number(rootVars['--z-rail'])).toBe(20);
+    expect(Number(rootVars['--z-inspector'])).toBe(22);
+    expect(Number(rootVars['--z-splitter'])).toBe(23);
+    expect(Number(rootVars['--z-popover'])).toBe(24);
+    expect(Number(rootVars['--z-banner'])).toBe(25);
+    expect(Number(rootVars['--z-harness'])).toBe(40);
+    expect(Number(rootVars['--z-rail'])).toBeLessThan(Number(rootVars['--z-inspector']));
+    expect(Number(rootVars['--z-inspector'])).toBeLessThan(Number(rootVars['--z-splitter']));
     expect(Number(rootVars['--z-splitter'])).toBeLessThan(Number(rootVars['--z-popover']));
+    expect(Number(rootVars['--z-popover'])).toBeLessThan(Number(rootVars['--z-banner']));
+    expect(Number(rootVars['--z-banner'])).toBeLessThan(Number(rootVars['--z-harness']));
 
     const backdrops = ['--surface-card', '--bg-canvas', '--surface-subtle', '--bg-map', '--surface-hover'] as const;
     for (const [themeName, vars] of [['light', lightVars], ['dark', darkVars]] as const) {

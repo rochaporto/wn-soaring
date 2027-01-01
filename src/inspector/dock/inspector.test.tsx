@@ -857,12 +857,18 @@ describe('InspectorDock & TopTherm MeteogramSvg', () => {
     const rawCss = readRepoFile('src/inspector/dock/inspectorDock.css');
     const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '');
 
-    // 1. Named inline-size container on .inspector-dock root (preserving overflow: visible).
+    // 1. Named inline-size container on .inspector-dock root (preserving overflow: visible and zero stacking-context z-index).
     const dockRule = css.match(/(?:^|\n)\.inspector-dock\s*\{([^}]*)\}/);
     expect(dockRule, 'expected .inspector-dock rule').not.toBeNull();
     expect(dockRule![1]).toMatch(/container-name:\s*inspector-dock\s*;/);
     expect(dockRule![1]).toMatch(/container-type:\s*inline-size\s*;/);
     expect(dockRule![1]).toMatch(/overflow:\s*visible\s*;/);
+    expect(dockRule![1]).not.toMatch(/\bz-index\s*:/);
+    expect(dockRule![1]).not.toMatch(/\bisolation\s*:/);
+
+    const morePopRule = css.match(/(?:^|\n)\.inspector-dock__more-pop\s*\{([^}]*)\}/);
+    expect(morePopRule, 'expected .inspector-dock__more-pop rule').not.toBeNull();
+    expect(morePopRule![1]).toMatch(/z-index:\s*var\(--z-popover,\s*24\)\s*;/);
 
     // 2. Named @container inspector-dock (min-width: 720px) switches Side Split to 2 columns.
     const wideSplitContainer = css.match(
@@ -918,6 +924,27 @@ describe('InspectorDock & TopTherm MeteogramSvg', () => {
     expect(bottomBodyRule![1]).toMatch(/min-height:\s*0\s*;/);
     expect(bottomBodyRule![1]).toMatch(/display:\s*flex\s*;/);
     expect(bottomBodyRule![1]).toMatch(/flex-direction:\s*column\s*;/);
+    expect(bottomBodyRule![1]).toMatch(/overflow-y:\s*auto\s*;/);
+    expect(bottomBodyRule![1]).toMatch(/padding:\s*6px\s+10px\s*;/);
+
+    // Compact Bottom-dock outer chrome rules strictly scoped under .inspector-dock[data-dock="bottom"].
+    const bottomHeaderRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__header\s*\{([^}]*)\}/,
+    );
+    expect(bottomHeaderRule, 'expected compact bottom dock header rule').not.toBeNull();
+    expect(bottomHeaderRule![1]).toMatch(/padding:\s*4px\s+10px\s*;/);
+
+    const bottomTabsRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__tabs-bar\s*\{([^}]*)\}/,
+    );
+    expect(bottomTabsRule, 'expected compact bottom dock tabs-bar rule').not.toBeNull();
+    expect(bottomTabsRule![1]).toMatch(/padding:\s*3px\s+10px\s*;/);
+
+    const bottomFooterRule = css.match(
+      /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__footer\s*\{([^}]*)\}/,
+    );
+    expect(bottomFooterRule, 'expected compact bottom dock footer rule').not.toBeNull();
+    expect(bottomFooterRule![1]).toMatch(/padding:\s*4px\s+10px\s*;/);
 
     const bottomSingleRule = css.match(
       /(?:^|\n)\.inspector-dock\[data-dock="bottom"\]\s+\.inspector-dock__single\s*\{([^}]*)\}/,

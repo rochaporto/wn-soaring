@@ -329,17 +329,23 @@ describe('meteogramViewSpec & MeteogramSvg', () => {
       /\.meteogram-svg\s*\{[^}]*width:\s*100%;[^}]*height:\s*auto;[^}]*aspect-ratio:\s*360\s*\/\s*204;[^}]*max-height:\s*min\(62vh,\s*520px\);[^}]*display:\s*block;/s,
     );
 
-    // Bottom-dock flex-fill container and height-bounded SVG rules keyed on .inspector-dock[data-dock="bottom"]
+    // Bottom-dock flex-fill container and safe 120px SVG floor keyed on .inspector-dock[data-dock="bottom"]
     expect(css).toMatch(
       /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-view[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
     );
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*min-content;/s,
     );
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-svg[^{]*\{[^}]*min-height:\s*0;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-svg[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*120px;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
     );
-    expect(css).not.toMatch(/min-height:\s*(?:min-content|120px)\b/);
+
+    // Mobile <= 720px reverts Bottom-dock SVG to auto-height aspect-ratio flow without desktop min-height floor
+    const mobileBlockMatch = css.match(/@media\s*\(max-width:\s*720px\)\s*\{([\s\S]*)\}\s*$/);
+    expect(mobileBlockMatch, 'Expected @media (max-width: 720px) block in meteogram.css').not.toBeNull();
+    expect(mobileBlockMatch![1]).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.meteogram-svg[^{]*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*min-height:\s*0;[^}]*height:\s*auto;[^}]*aspect-ratio:\s*360\s*\/\s*204;/s,
+    );
 
     // Default 2-column KPI grid without container-type on .meteogram-kpis itself
     const kpiRuleMatch = css.match(/\.meteogram-kpis\s*\{([^}]*)\}/);

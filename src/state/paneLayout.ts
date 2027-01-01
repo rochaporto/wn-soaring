@@ -7,7 +7,7 @@ export const MAP_MIN_WIDTH_PX = 400;
 export const MAP_MIN_HEIGHT_PX = 260;
 export const SIDE_DOCK_MIN_PX = 320;
 export const SIDE_DOCK_MAX_RATIO = 0.65;
-export const BOTTOM_DOCK_MIN_PX = 220;
+export const BOTTOM_DOCK_MIN_PX = 280;
 export const BOTTOM_DOCK_MAX_RATIO = 0.60;
 export const NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX = 900;
 
@@ -188,8 +188,8 @@ export function computeEffectivePaneLayout(input: PaneLayoutInput): EffectivePan
 
   const ratioMaxSide = Math.floor(wsW * SIDE_DOCK_MAX_RATIO);
 
-  // Bottom dock vertical axis: clamp to [220, min(floor(wsH * 0.60), wsH - 260)].
-  // When workspaceHeight < 480, prioritize MAP_MIN_HEIGHT_PX = 260 gracefully.
+  // Bottom dock vertical axis: clamp to [280, min(floor(wsH * 0.60), wsH - 260)].
+  // When workspaceHeight < 540, prioritize MAP_MIN_HEIGHT_PX = 260 gracefully.
   const ratioMaxBottom = Math.floor(wsH * BOTTOM_DOCK_MAX_RATIO);
   const mapFloorMaxBottom = Math.max(0, wsH - MAP_MIN_HEIGHT_PX);
   const maxBottom = Math.min(ratioMaxBottom, mapFloorMaxBottom);

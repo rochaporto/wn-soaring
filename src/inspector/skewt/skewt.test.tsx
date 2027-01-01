@@ -645,17 +645,23 @@ describe('SkewTSvg & skewtViewSpec — rendering, units, themes, wind barbs & a1
       /\.skewt-svg\s*\{[^}]*width:\s*100%;[^}]*height:\s*auto;[^}]*aspect-ratio:\s*388\s*\/\s*286;[^}]*max-height:\s*min\(72vh,\s*680px\);[^}]*display:\s*block;/s,
     );
 
-    // Bottom-dock flex-fill container and height-bounded SVG rules keyed on .inspector-dock[data-dock="bottom"]
+    // Bottom-dock flex-fill container and safe 135px SVG floor keyed on .inspector-dock[data-dock="bottom"]
     expect(css).toMatch(
       /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-view[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
     );
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*0;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-chart-card[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*min-content;/s,
     );
     expect(css).toMatch(
-      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-svg[^{]*\{[^}]*min-height:\s*0;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-svg[^{]*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-height:\s*135px;[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*max-height:\s*100%;/s,
     );
-    expect(css).not.toMatch(/min-height:\s*(?:min-content|135px)\b/);
+
+    // Mobile <= 720px reverts Bottom-dock SVG to auto-height aspect-ratio flow without desktop min-height floor
+    const mobileBlockMatch = css.match(/@media\s*\(max-width:\s*720px\)\s*\{([\s\S]*)\}\s*$/);
+    expect(mobileBlockMatch, 'Expected @media (max-width: 720px) block in skewt.css').not.toBeNull();
+    expect(mobileBlockMatch![1]).toMatch(
+      /\.inspector-dock\[data-dock="bottom"\]\s+\.skewt-svg[^{]*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*min-height:\s*0;[^}]*height:\s*auto;[^}]*aspect-ratio:\s*388\s*\/\s*286;/s,
+    );
 
     // Pane-scoped unnamed container query for Skew-T KPIs (never targeting named inspector-dock)
     const kpiRuleMatch = css.match(/\.skewt-kpis\s*\{([^}]*)\}/);

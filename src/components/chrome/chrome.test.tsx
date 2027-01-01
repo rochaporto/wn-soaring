@@ -958,7 +958,8 @@ describe('chrome.css — LayerRail expand pill, 180px density & MapLayoutPopover
     expect(popoverDecls).toMatch(/max-height:\s*calc\(100%\s*-\s*24px\);/);
     expect(popoverDecls).toMatch(/overflow-y:\s*auto;/);
     expect(popoverDecls).toMatch(/box-sizing:\s*border-box;/);
-    expect(popoverDecls).toMatch(/z-index:\s*40;/);
+    expect(popoverDecls).toMatch(/z-index:\s*var\(--z-popover,\s*24\);/);
+    expect(popoverDecls).not.toMatch(/z-index:\s*40;/);
 
     // Audit EVERY rule and @media query in chrome.css and MapLayoutPopover.tsx for legacy overrides.
     expect(chromeCss).not.toMatch(/position:\s*fixed/);
