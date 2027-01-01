@@ -201,7 +201,7 @@ export function MapHoverReadout({
   const placeTitle = selectedAnalysis.airfield?.name ?? matchedPin?.label ?? 'Selected point';
 
   return (
-    <div className="wf2-hover-card" style={style} data-testid="map-hover-readout" aria-live="polite">
+    <div className={cardClassName} style={style} data-testid="map-hover-readout" aria-live="polite">
       <div className="wf2-hover-title">
         <span>{placeTitle}</span>
         <span className="wf2-hover-elev">{formatAltitude(selectedAnalysis.hsurf_m, units)}</span>

@@ -1056,7 +1056,7 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
   it('offsets hoverCard cleanly below collapsed LayerRail expand pill with zero overlap across all 5 HUD boxes', () => {
     const cases: readonly [string, number, number, boolean, 'side' | 'bottom'][] = [
       ['400x260 bottom', 400, 260, true, 'bottom'], ['400x260 side', 400, 260, true, 'side'], ['400x260 closed', 400, 260, false, 'side'],
-      ['400x600 side', 400, 600, true, 'side'], ['400x600 bottom', 400, 600, true, 'bottom'],
+      ['800x260 bottom', 800, 260, true, 'bottom'], ['400x600 side', 400, 600, true, 'side'], ['400x600 bottom', 400, 600, true, 'bottom'],
       ['480x800 side', 480, 800, true, 'side'], ['480x800 bottom', 480, 800, true, 'bottom'],
       ['1280x800 side', 1280, 800, true, 'side'], ['1280x800 bottom', 1280, 800, true, 'bottom'],
     ];
@@ -1096,14 +1096,21 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
   });
 
   it('applies computed hoverTopPx in MapHoverReadout when railCollapsed toggles and avoids hardcoded top in MapStage.css', async () => {
-    const { getStore, rerenderStage } = renderStage({ width: 400, height: 600, railCollapsed: false });
+    const { getStore, rerenderStage, unmount } = renderStage({ width: 400, height: 600, railCollapsed: false });
     await waitFor(() => expect(getStore().state.selectedAnalysis).not.toBeNull());
     expect(screen.getByTestId('map-hover-readout').style.top).toBe('12px');
     expect(screen.getByTestId('iso-contour-map-stage').getAttribute('data-rail-collapsed')).toBe('false');
     rerenderStage({ railCollapsed: true });
     expect(Number.parseFloat(screen.getByTestId('map-hover-readout').style.top)).toBeGreaterThanOrEqual(54);
     expect(screen.getByTestId('iso-contour-map-stage').getAttribute('data-rail-collapsed')).toBe('true');
-
+    unmount();
+    const tight = renderStage({ width: 400, height: 260, railCollapsed: true });
+    await waitFor(() => expect(tight.getStore().state.selectedAnalysis).not.toBeNull());
+    const tightHover = screen.getByTestId('map-hover-readout');
+    expect(tightHover.classList.contains('wf2-hover-card--compact')).toBe(true);
+    expect(Number.parseFloat(tightHover.style.top)).toBeGreaterThanOrEqual(54);
+    expect(Number.parseFloat(tightHover.style.maxWidth)).toBeLessThanOrEqual(184);
+    expect(Number.parseFloat(tightHover.style.maxHeight)).toBeLessThanOrEqual(94);
     const proc = (globalThis as { process?: NodeProcessLike }).process;
     const fs = proc?.getBuiltinModule('node:fs') as NodeFsLike | undefined;
     const path = proc?.getBuiltinModule('node:path') as NodePathLike | undefined;
