@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import {
   DaylightScrubber,
   LayerRail,
+  LayerRailExpandPill,
   MapLayoutPopover,
+  SplitHandle,
   TopHeader,
 } from './components/chrome';
 import {
   DevScenarioHarness,
+  RbacOverlay,
   resolveUiStateVisibility,
   StateOverlays,
 } from './components/states';
@@ -27,6 +37,8 @@ import { clampZoom, DEFAULT_MAP_ZOOM, ZOOM_BUTTON_STEP } from './map/renderer';
 import { IsoContourMapStage } from './map/stage';
 import {
   ForecastStoreProvider,
+  NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX,
+  selectEffectivePaneLayout,
   selectIsScrubberDisabled,
   useForecastStore,
   type PreferencesStorage,
@@ -34,6 +46,55 @@ import {
 import './styles/tokens.css';
 
 const MAP_LAYOUT_POPOVER_ID = 'map-layout-popover';
+const DEFAULT_HEADER_HEIGHT_PX = 48;
+
+type ResizingAxis = 'col' | 'row' | null;
+
+interface WorkspaceMetrics {
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly workspaceWidth: number;
+  readonly workspaceHeight: number;
+}
+
+interface StatusAnnouncement {
+  readonly message: string;
+  readonly seq: number;
+}
+
+function readViewportMetrics(): {
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+} {
+  if (typeof window === 'undefined') {
+    return { viewportWidth: 1280, viewportHeight: 800 };
+  }
+  const viewportWidth =
+    typeof window.innerWidth === 'number' &&
+    Number.isFinite(window.innerWidth) &&
+    window.innerWidth > 0
+      ? Math.round(window.innerWidth)
+      : 1280;
+  const viewportHeight =
+    typeof window.innerHeight === 'number' &&
+    Number.isFinite(window.innerHeight) &&
+    window.innerHeight > 0
+      ? Math.round(window.innerHeight)
+      : 800;
+  return { viewportWidth, viewportHeight };
+}
+
+function computeFallbackWorkspaceMetrics(
+  viewportWidth: number,
+  viewportHeight: number,
+): WorkspaceMetrics {
+  return {
+    viewportWidth,
+    viewportHeight,
+    workspaceWidth: viewportWidth,
+    workspaceHeight: Math.max(0, viewportHeight - DEFAULT_HEADER_HEIGHT_PX),
+  };
+}
 
 const APP_SHELL_STYLES = `
 .wf2-app-shell {
@@ -95,24 +156,21 @@ const APP_SHELL_STYLES = `
   gap: 2px;
 }
 
-.wn-map-layout-popover.wf2-map-layout-anchor {
-  position: absolute;
-  top: 12px;
-  right: 176px;
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
-}
-
 .wf2-app-shell .wf2-rbac-dialog {
   position: fixed;
   inset: 0;
 }
 
-@media (max-width: 1024px) {
-  .wn-map-layout-popover.wf2-map-layout-anchor {
-    right: 158px;
-    width: min(268px, calc(100% - 170px));
-  }
+.wf2-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (max-width: 720px) {
@@ -156,8 +214,6 @@ const APP_SHELL_STYLES = `
 
   .wn-map-layout-popover.wf2-map-layout-anchor {
     top: 8px;
-    right: 12px;
-    width: min(300px, calc(100% - 24px));
     max-height: calc(var(--map-mobile-height, 430px) - 16px);
   }
 
@@ -191,6 +247,22 @@ export interface Wf2WorkspaceProps {
 export function Wf2Workspace({ inspectorRegistry }: Wf2WorkspaceProps) {
   const { state, actions } = useForecastStore();
   const [mapLayoutOpen, setMapLayoutOpen] = useState(false);
+  const [resizingAxis, setResizingAxis] = useState<ResizingAxis>(null);
+  const [announcement, setAnnouncement] = useState<StatusAnnouncement>({
+    message: '',
+    seq: 0,
+  });
+  const [workspaceMetrics, setWorkspaceMetrics] = useState<WorkspaceMetrics>(() => {
+    const vp = readViewportMetrics();
+    return computeFallbackWorkspaceMetrics(vp.viewportWidth, vp.viewportHeight);
+  });
+
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const pendingRailFocusRef = useRef<'expand' | 'collapse' | null>(null);
+
+  const announce = useCallback((message: string) => {
+    setAnnouncement((prev) => ({ message, seq: prev.seq + 1 }));
+  }, []);
 
   const registry = useMemo(
     () => inspectorRegistry ?? createDefaultInspectorRegistry(),
@@ -218,12 +290,168 @@ export function Wf2Workspace({ inspectorRegistry }: Wf2WorkspaceProps) {
   const rbacActive = resolveUiStateVisibility(state).showRbacOverlay;
   const scrubberDisabled = selectIsScrubberDisabled(state);
 
+  // Measure live .wf2-workspace bounds via ResizeObserver + window resize fallback.
+  useEffect(() => {
+    const updateMetrics = (observedWidth?: number, observedHeight?: number) => {
+      const vp = readViewportMetrics();
+      const el = workspaceRef.current;
+      let nextWsW = observedWidth;
+      let nextWsH = observedHeight;
+
+      if (
+        (nextWsW === undefined || nextWsW <= 0 || nextWsH === undefined || nextWsH <= 0) &&
+        el &&
+        typeof el.getBoundingClientRect === 'function'
+      ) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          nextWsW = rect.width;
+          nextWsH = rect.height;
+        }
+      }
+
+      const wsW =
+        nextWsW !== undefined && Number.isFinite(nextWsW) && nextWsW > 0
+          ? Math.round(nextWsW)
+          : vp.viewportWidth;
+      const wsH =
+        nextWsH !== undefined && Number.isFinite(nextWsH) && nextWsH > 0
+          ? Math.round(nextWsH)
+          : Math.max(0, vp.viewportHeight - DEFAULT_HEADER_HEIGHT_PX);
+
+      setWorkspaceMetrics((prev) =>
+        prev.viewportWidth === vp.viewportWidth &&
+        prev.viewportHeight === vp.viewportHeight &&
+        prev.workspaceWidth === wsW &&
+        prev.workspaceHeight === wsH
+          ? prev
+          : {
+              viewportWidth: vp.viewportWidth,
+              viewportHeight: vp.viewportHeight,
+              workspaceWidth: wsW,
+              workspaceHeight: wsH,
+            },
+      );
+    };
+
+    updateMetrics();
+
+    let observer: ResizeObserver | null = null;
+    const el = workspaceRef.current;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        updateMetrics(entry.contentRect.width, entry.contentRect.height);
+      });
+      observer.observe(el);
+    }
+
+    const handleWindowResize = () => {
+      updateMetrics();
+    };
+    window.addEventListener('resize', handleWindowResize);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', handleWindowResize);
+    };
+  }, []);
+
+  const layout = useMemo(
+    () =>
+      selectEffectivePaneLayout(
+        {
+          inspectorOpen: state.inspectorOpen,
+          inspectorDock: state.inspectorDock,
+          railWidthPx: state.railWidthPx,
+          sideDockWidthPx: state.sideDockWidthPx,
+          bottomDockHeightPx: state.bottomDockHeightPx,
+          railCollapsed: state.railCollapsed,
+        },
+        workspaceMetrics,
+      ),
+    [
+      state.inspectorOpen,
+      state.inspectorDock,
+      state.railWidthPx,
+      state.sideDockWidthPx,
+      state.bottomDockHeightPx,
+      state.railCollapsed,
+      workspaceMetrics,
+    ],
+  );
+
+  const isRailCollapsedDesktop = !layout.isMobile && layout.effectiveRailCollapsed;
+  const activeResizingAxis: ResizingAxis =
+    layout.isMobile || rbacActive ? null : resizingAxis;
+  const showRailSplitter = !layout.isMobile && !layout.effectiveRailCollapsed;
+  const showDockSplitter = !layout.isMobile && state.inspectorOpen;
+  const isSideDock = state.inspectorDock === 'side';
+
   // Close floating MapLayoutPopover if the RBAC gate activates.
   useEffect(() => {
     if (rbacActive && mapLayoutOpen) {
       setMapLayoutOpen(false);
     }
   }, [rbacActive, mapLayoutOpen]);
+
+  // Clear any active drag-resize lock when switching to mobile or when RBAC activates.
+  useEffect(() => {
+    if ((layout.isMobile || rbacActive) && resizingAxis !== null) {
+      setResizingAxis(null);
+    }
+  }, [layout.isMobile, rbacActive, resizingAxis]);
+
+  // Dismiss MapLayoutPopover on outside pointer interaction without double-toggling its trigger.
+  useEffect(() => {
+    if (!mapLayoutOpen) return;
+
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      const popoverEl = document.getElementById(MAP_LAYOUT_POPOVER_ID);
+      if (popoverEl && popoverEl.contains(target)) {
+        return;
+      }
+      if (
+        target instanceof Element &&
+        target.closest(`[aria-controls="${MAP_LAYOUT_POPOVER_ID}"]`) !== null
+      ) {
+        return;
+      }
+      setMapLayoutOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside);
+    };
+  }, [mapLayoutOpen]);
+
+  // Restore keyboard focus across LayerRail collapse/expand transitions.
+  useEffect(() => {
+    if (rbacActive) {
+      pendingRailFocusRef.current = null;
+      return;
+    }
+    const target = pendingRailFocusRef.current;
+    if (!target) return;
+
+    if (target === 'expand' && isRailCollapsedDesktop) {
+      pendingRailFocusRef.current = null;
+      const expandBtn = workspaceRef.current?.querySelector<HTMLButtonElement>(
+        '[data-testid="layer-rail-expand-btn"]',
+      );
+      expandBtn?.focus();
+    } else if (target === 'collapse' && !isRailCollapsedDesktop) {
+      pendingRailFocusRef.current = null;
+      const collapseBtn = workspaceRef.current?.querySelector<HTMLButtonElement>(
+        '[data-testid="layer-rail-collapse-btn"]',
+      );
+      collapseBtn?.focus();
+    }
+  }, [isRailCollapsedDesktop, rbacActive]);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -263,7 +491,7 @@ export function Wf2Workspace({ inspectorRegistry }: Wf2WorkspaceProps) {
   }, []);
 
   // Single-owner bubble-phase global keyboard shortcut dispatcher.
-  // Respects e.defaultPrevented so focused MeteogramSvg (ArrowLeft/ArrowRight)
+  // Respects e.defaultPrevented so focused SplitHandles, MeteogramSvg (ArrowLeft/ArrowRight),
   // and focused IsoContourMapStage (+/-/0) never double-fire.
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -336,6 +564,80 @@ export function Wf2Workspace({ inspectorRegistry }: Wf2WorkspaceProps) {
     setMapLayoutOpen(false);
   }, []);
 
+  const handleColDragStart = useCallback(() => {
+    setResizingAxis('col');
+    setMapLayoutOpen(false);
+  }, []);
+
+  const handleRowDragStart = useCallback(() => {
+    setResizingAxis('row');
+    setMapLayoutOpen(false);
+  }, []);
+
+  const handleDragEnd = useCallback(() => {
+    setResizingAxis(null);
+  }, []);
+
+  const handleResetRail = useCallback(() => {
+    actions.resetPaneSize('rail');
+    announce('Reset layer rail width to default.');
+  }, [actions, announce]);
+
+  const handleResetDock = useCallback(() => {
+    if (stateRef.current.inspectorDock === 'side') {
+      actions.resetPaneSize('sideDock');
+      announce('Reset inspector width to default.');
+    } else {
+      actions.resetPaneSize('bottomDock');
+      announce('Reset inspector height to default.');
+    }
+  }, [actions, announce]);
+
+  const handleToggleRailCollapse = useCallback(() => {
+    actions.setRailCollapsed(true);
+    announce('Layer rail collapsed.');
+    pendingRailFocusRef.current = 'expand';
+  }, [actions, announce]);
+
+  const handleExpandRail = useCallback(() => {
+    const needsCloseInspector =
+      layout.railAutoCollapsed ||
+      (state.inspectorOpen &&
+        state.inspectorDock === 'side' &&
+        workspaceMetrics.workspaceWidth < NARROW_DESKTOP_AUTO_COLLAPSE_THRESHOLD_PX);
+
+    if (needsCloseInspector) {
+      actions.setInspectorOpen(false);
+      actions.setRailCollapsed(false);
+      announce('Layer rail expanded and inspector closed to keep map readable.');
+    } else {
+      actions.setRailCollapsed(false);
+      announce('Layer rail expanded.');
+    }
+    pendingRailFocusRef.current = 'collapse';
+  }, [
+    actions,
+    announce,
+    layout.railAutoCollapsed,
+    state.inspectorDock,
+    state.inspectorOpen,
+    workspaceMetrics.workspaceWidth,
+  ]);
+
+  const workspaceStyle = useMemo<CSSProperties | undefined>(() => {
+    if (layout.isMobile) return undefined;
+    return {
+      '--rail-width': `${layout.railWidthPx}px`,
+      '--dock-width': `${layout.sideDockWidthPx}px`,
+      '--dock-height': `${layout.bottomDockHeightPx}px`,
+    } as CSSProperties;
+  }, [
+    layout.isMobile,
+    layout.railWidthPx,
+    layout.sideDockWidthPx,
+    layout.bottomDockHeightPx,
+  ]);
+
   return (
     <div className="wf2-app-shell" data-testid="wf2-app-shell">
       <style>{APP_SHELL_STYLES}</style>
@@ -346,15 +648,55 @@ export function Wf2Workspace({ inspectorRegistry }: Wf2WorkspaceProps) {
         mapLayoutPopoverId={MAP_LAYOUT_POPOVER_ID}
       />
       <StateOverlays placement="banners" />
-      <main className="wf2-workspace">
-        <LayerRail />
+      <main
+        ref={workspaceRef}
+        className="wf2-workspace"
+        data-testid="wf2-workspace"
+        style={workspaceStyle}
+        data-rail-collapsed={isRailCollapsedDesktop ? 'true' : undefined}
+        data-resizing={activeResizingAxis ?? undefined}
+        inert={rbacActive || undefined}
+        aria-hidden={rbacActive ? 'true' : undefined}
+      >
+        <LayerRail
+          collapsed={isRailCollapsedDesktop}
+          onToggleCollapse={layout.isMobile ? undefined : handleToggleRailCollapse}
+          disableCollapseControls={rbacActive}
+        />
+        {showRailSplitter && (
+          <SplitHandle
+            orientation="vertical"
+            deltaSign={1}
+            value={layout.railWidthPx}
+            min={layout.railBounds.min}
+            max={layout.railBounds.max}
+            label="Resize layer rail (double-click to reset)"
+            disabled={rbacActive}
+            testId="split-handle-rail"
+            onChange={actions.setRailWidthPx}
+            onReset={handleResetRail}
+            onDragStart={handleColDragStart}
+            onDragEnd={handleDragEnd}
+          />
+        )}
         <div
           className="wf2-stage-column"
           data-dock={state.inspectorDock}
           data-testid="wf2-stage-column"
         >
           <div className="wf2-map-pane" data-testid="wf2-map-pane">
-            <IsoContourMapStage basemapProvider={basemapResolution.provider} />
+            <IsoContourMapStage
+              basemapProvider={basemapResolution.provider}
+              isResizing={activeResizingAxis !== null}
+              railCollapsed={isRailCollapsedDesktop}
+            />
+            {isRailCollapsedDesktop && (
+              <LayerRailExpandPill
+                onExpand={handleExpandRail}
+                disabled={rbacActive}
+                ariaLabel="Expand layers panel"
+              />
+            )}
             <DaylightScrubber
               enableKeyboardShortcuts={false}
               className="wf2-scrubber-dock"
@@ -365,11 +707,38 @@ export function Wf2Workspace({ inspectorRegistry }: Wf2WorkspaceProps) {
               id={MAP_LAYOUT_POPOVER_ID}
               className="wf2-map-layout-anchor"
             />
-            <StateOverlays placement="overlays" />
+            {!rbacActive && <StateOverlays placement="overlays" />}
           </div>
+          {showDockSplitter && (
+            <SplitHandle
+              key={state.inspectorDock}
+              orientation={isSideDock ? 'vertical' : 'horizontal'}
+              deltaSign={-1}
+              value={isSideDock ? layout.sideDockWidthPx : layout.bottomDockHeightPx}
+              min={isSideDock ? layout.sideDockBounds.min : layout.bottomDockBounds.min}
+              max={isSideDock ? layout.sideDockBounds.max : layout.bottomDockBounds.max}
+              label="Resize point inspector (double-click to reset)"
+              disabled={rbacActive}
+              testId="split-handle-dock"
+              onChange={isSideDock ? actions.setSideDockWidthPx : actions.setBottomDockHeightPx}
+              onReset={handleResetDock}
+              onDragStart={isSideDock ? handleColDragStart : handleRowDragStart}
+              onDragEnd={handleDragEnd}
+            />
+          )}
           <InspectorDock registry={registry} />
         </div>
       </main>
+      {rbacActive && <RbacOverlay />}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="wf2-sr-only"
+        data-testid="workspace-layout-status"
+      >
+        {announcement.message ? <span key={announcement.seq}>{announcement.message}</span> : null}
+      </div>
     </div>
   );
 }
