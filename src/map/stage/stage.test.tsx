@@ -1057,6 +1057,7 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     const cases: readonly [string, number, number, boolean, 'side' | 'bottom'][] = [
       ['400x260 bottom', 400, 260, true, 'bottom'], ['400x260 side', 400, 260, true, 'side'], ['400x260 closed', 400, 260, false, 'side'],
       ['800x260 bottom', 800, 260, true, 'bottom'], ['400x600 side', 400, 600, true, 'side'], ['400x600 bottom', 400, 600, true, 'bottom'],
+      ['448x677 side', 448, 677, true, 'side'],
       ['480x800 side', 480, 800, true, 'side'], ['480x800 bottom', 480, 800, true, 'bottom'],
       ['1280x800 side', 1280, 800, true, 'side'], ['1280x800 bottom', 1280, 800, true, 'bottom'],
     ];
@@ -1090,6 +1091,13 @@ describe('IsoContourMapStage & single-owner Map HUD', () => {
     expect(customBoxes.expandPill).toEqual({ left: 12, top: 12, right: 120, bottom: 44 });
     expect(rectsOverlap(customBoxes.expandPill!, customBoxes.hoverCard)).toBe(false);
     expect(rectsOverlap(customBoxes.hoverCard, customBoxes.attribution)).toBe(false);
+    // Regression guard: 448px stage (1280x800 rail collapsed, max 65% Side dock) must clamp
+    // .wf2-hover-card (CSS max-width: 290px) below legend left (300px) with compactHover=true.
+    const midNarrow = computeHudLayout({
+      stageWidth: 448, stageHeight: 677, inspectorOpen: true, inspectorDock: 'side', railCollapsed: true,
+    });
+    expect(midNarrow.compactHover).toBe(true);
+    expect(midNarrow.hoverWidthPx).toBeLessThanOrEqual(278);
     for (const bad of [{ left: -1, top: 12, width: 108, height: 34 }, { left: 12, top: 12, width: 0, height: 34 }]) {
       expect(() => computeHudLayout({ stageWidth: 400, stageHeight: 260, inspectorOpen: true, inspectorDock: 'side', railCollapsed: true, railExpandPillBox: bad })).toThrow(RangeError);
     }

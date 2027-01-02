@@ -11,8 +11,9 @@ const LEGEND_WIDTH_COMPACT_PX = 136;
 const LEGEND_HEIGHT_FULL_PX = 276;
 const LEGEND_HEIGHT_COMPACT_PX = 236;
 const ATTRIBUTION_HEIGHT_PX = 30;
-const HOVER_CARD_WIDTH_PX = 236;
-const HOVER_CARD_HEIGHT_PX = 128;
+/** Matches .wf2-hover-card max-width (290px) and 4-row rendered height (~148px) in MapStage.css. */
+const HOVER_CARD_WIDTH_PX = 290;
+const HOVER_CARD_HEIGHT_PX = 152;
 const BASE_SCRUBBER_CLEARANCE_PX = 84;
 const MOBILE_SCRUBBER_CLEARANCE_PX = 72;
 const BOTTOM_DOCK_LIFT_PX = 16;
